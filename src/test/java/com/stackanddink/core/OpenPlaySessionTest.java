@@ -478,7 +478,7 @@ class OpenPlaySessionTest {
         assertEquals(3, session.addCourt().number());
     }
 
-    // --- Milestone 1: Match Lifecycle, Previews & History (TC-019 to TC-021) ---
+    // --- Milestone 1 & Live Algorithms: Match Lifecycle, Modes & History (TC-019 to TC-021) ---
 
     @Test
     void matchLifecycle_validatesReadyStateTeamsScoresAndDuplicateCompletion() {
@@ -570,31 +570,31 @@ class OpenPlaySessionTest {
     }
 
     @Test
-    void stackingMode_recordsPreviewAtStartAcrossAllModesWithoutChangingTemporaryReturn() {
+    void stackingMode_validatesLiveVsComingSoonModesAndRecordsModeAtMatchStart() {
         session.addCourt();
-        Player p1 = session.addPlayer("P1");
-        Player p2 = session.addPlayer("P2");
-        Player p3 = session.addPlayer("P3");
-        Player p4 = session.addPlayer("P4");
+        session.addPlayer("P1");
+        session.addPlayer("P2");
+        session.addPlayer("P3");
+        session.addPlayer("P4");
 
         assertThrows(IllegalArgumentException.class, () -> session.setStackingMode(null));
 
         for (StackingMode mode : StackingMode.values()) {
-            assertTrue(mode.toString().endsWith(" (Coming Soon)"));
-            session.setStackingMode(mode);
-            Match match = session.startMatch(1);
-            assertEquals(mode, match.mode());
+            if (mode.isLive()) {
+                assertFalse(mode.toString().endsWith(" (Coming Soon)"));
+                session.setStackingMode(mode);
+                Match match = session.startMatch(1);
+                assertEquals(mode, match.mode());
 
-            // Switching preview mode mid-game does not mutate active match's recorded mode
-            StackingMode nextMode = mode == StackingMode.FIFO ? StackingMode.TOURNAMENT : StackingMode.FIFO;
-            session.setStackingMode(nextMode);
-
-            Match.Result result = session.completeMatch(1, match.id(), Match.Team.A, null);
-            assertEquals(mode, result.match().mode());
-            assertEquals(
-                List.of(Optional.of(p1), Optional.of(p2), Optional.of(p3), Optional.of(p4)),
-                session.snapshot().courts().get(0).slots()
-            );
+                // Switching live mode mid-game does not mutate active match's recorded mode
+                StackingMode otherLive = mode == StackingMode.FIFO ? StackingMode.WINNER_STAYS : StackingMode.FIFO;
+                session.setStackingMode(otherLive);
+                assertEquals(mode, session.snapshot().courts().get(0).activeMatch().orElseThrow().mode());
+                session.cancelMatch(1, match.id());
+            } else {
+                assertTrue(mode.toString().endsWith(" (Coming Soon)"));
+                assertThrows(IllegalArgumentException.class, () -> session.setStackingMode(mode));
+            }
         }
     }
 
@@ -651,12 +651,17 @@ class OpenPlaySessionTest {
         }
         assertPlayerConservation(expectedIds);
 
-        StackingMode[] modes = StackingMode.values();
+        List<StackingMode> liveModes = List.of(
+            StackingMode.FIFO,
+            StackingMode.WINNER_STAYS,
+            StackingMode.WIN_WIN_LOSE_LOSE
+        );
         for (int game = 1; game <= 24; game++) {
             int primaryCourt = ((game - 1) % 3) + 1;
             int secondaryCourt = (primaryCourt % 3) + 1;
 
-            session.setStackingMode(modes[game % modes.length]);
+            session.setStackingMode(liveModes.get(game % liveModes.size()));
+            session.fillAvailableCourts();
             Match primaryMatch = session.startMatch(primaryCourt);
             assertPlayerConservation(expectedIds);
 
@@ -675,12 +680,135 @@ class OpenPlaySessionTest {
         assertTrue(session.getMatchHistory().size() >= 24);
     }
 
+    // --- Live Stacking Algorithms (TC-024 to TC-026) ---
+
+    @Test
+    void fifoMode_returnsAllFourPlayersToQueueTailInSlotOrder() {
+        session.setStackingMode(StackingMode.FIFO);
+        session.addCourt();
+
+        Player p1 = session.addPlayer("P1");
+        Player p2 = session.addPlayer("P2");
+        Player p3 = session.addPlayer("P3");
+        Player p4 = session.addPlayer("P4");
+        Player p5 = session.addPlayer("P5");
+        Player p6 = session.addPlayer("P6");
+
+        Match match = session.startMatch(1);
+        session.completeMatch(1, match.id(), Match.Team.A, new Match.Score(11, 4));
+
+        // P1..P4 return behind [P5, P6], so [P5, P6, P1, P2] fill Court 1 and [P3, P4] wait
+        assertEquals(
+            List.of(Optional.of(p5), Optional.of(p6), Optional.of(p1), Optional.of(p2)),
+            session.snapshot().courts().get(0).slots()
+        );
+        assertEquals(List.of(p3, p4), session.snapshot().waiting());
+    }
+
+    @Test
+    void winnerStaysMode_keepsWinnersUntilWinLimitReached() {
+        session.setStackingMode(StackingMode.WINNER_STAYS);
+        session.setWinnerStaysLimit(2);
+        session.addCourt();
+
+        Player p1 = session.addPlayer("P1");
+        Player p2 = session.addPlayer("P2");
+        Player p3 = session.addPlayer("P3");
+        Player p4 = session.addPlayer("P4");
+        Player p5 = session.addPlayer("P5");
+        Player p6 = session.addPlayer("P6");
+
+        // Win 1 for Team A [P1, P2]: winners stay, losers [P3, P4] rotate to queue, [P5, P6] enter
+        Match m1 = session.startMatch(1);
+        session.completeMatch(1, m1.id(), Match.Team.A, new Match.Score(11, 8));
+        assertEquals(
+            List.of(Optional.of(p1), Optional.of(p2), Optional.of(p5), Optional.of(p6)),
+            session.snapshot().courts().get(0).slots()
+        );
+        assertEquals(List.of(p3, p4), session.snapshot().waiting());
+
+        // Win 2 for Team A [P1, P2]: reaches win limit 2 -> all 4 rotate off, [P3, P4, P1, P2] fill Court 1
+        Match m2 = session.startMatch(1);
+        session.completeMatch(1, m2.id(), Match.Team.A, new Match.Score(11, 9));
+        assertEquals(
+            List.of(Optional.of(p3), Optional.of(p4), Optional.of(p1), Optional.of(p2)),
+            session.snapshot().courts().get(0).slots()
+        );
+        assertEquals(List.of(p5, p6), session.snapshot().waiting());
+    }
+
+    @Test
+    void wwllMode_holdsPendingGroupsAndRespectsFixedPartners() {
+        session.setStackingMode(StackingMode.WIN_WIN_LOSE_LOSE);
+        session.addCourt(); // Court 1
+        session.addCourt(); // Court 2
+
+        for (int i = 1; i <= 8; i++) {
+            session.addPlayer("W" + i);
+        }
+        assertEquals(OpenPlaySession.Status.READY, session.snapshot().courts().get(0).status());
+        assertEquals(OpenPlaySession.Status.READY, session.snapshot().courts().get(1).status());
+
+        // N % 4 == 0: first result buffers all 4 players in global pending buffer while Court 2 is READY
+        Match m1 = session.startMatch(1);
+        List<Player> m1Winners = m1.team(Match.Team.A);
+        List<Player> m1Losers = m1.team(Match.Team.B);
+        session.completeMatch(1, m1.id(), Match.Team.A, new Match.Score(11, 6));
+        assertEquals(4, session.getPendingPlayers().size());
+        assertEquals(OpenPlaySession.Status.AVAILABLE, session.snapshot().courts().get(0).status());
+
+        // Second result merges [priorWinners, currentWinners, priorLosers, currentLosers] and clears pending
+        Match m2 = session.startMatch(2);
+        List<Player> m2Winners = m2.team(Match.Team.B);
+        List<Player> m2Losers = m2.team(Match.Team.A);
+        session.completeMatch(2, m2.id(), Match.Team.B, new Match.Score(7, 11));
+        assertTrue(session.getPendingPlayers().isEmpty());
+
+        // Court 2 refills with the 4 winners, and fillAvailableCourts() seats the 4 losers on Court 1
+        session.fillAvailableCourts();
+        assertEquals(OpenPlaySession.Status.READY, session.snapshot().courts().get(0).status());
+        assertEquals(OpenPlaySession.Status.READY, session.snapshot().courts().get(1).status());
+
+        Set<UUID> court2Ids = session.snapshot().courts().get(1).slots().stream()
+            .map(slot -> slot.orElseThrow().id()).collect(java.util.stream.Collectors.toSet());
+        assertEquals(
+            Set.of(m1Winners.get(0).id(), m1Winners.get(1).id(), m2Winners.get(0).id(), m2Winners.get(1).id()),
+            court2Ids
+        );
+
+        Set<UUID> court1Ids = session.snapshot().courts().get(0).slots().stream()
+            .map(slot -> slot.orElseThrow().id()).collect(java.util.stream.Collectors.toSet());
+        assertEquals(
+            Set.of(m1Losers.get(0).id(), m1Losers.get(1).id(), m2Losers.get(0).id(), m2Losers.get(1).id()),
+            court1Ids
+        );
+
+        // Verify fixed partners are placed on the same team
+        OpenPlaySession fixedSession = new OpenPlaySession();
+        fixedSession.setStackingMode(StackingMode.WIN_WIN_LOSE_LOSE);
+        fixedSession.addCourt();
+        Player a = fixedSession.addPlayer("A");
+        Player b = fixedSession.addPlayer("B");
+        fixedSession.fixPair(a.id(), b.id());
+        assertEquals(Optional.of(b.id()), fixedSession.getFixedPartner(a.id()));
+
+        fixedSession.addPlayer("C");
+        fixedSession.addPlayer("D");
+        Match fixedMatch = fixedSession.startMatch(1);
+        List<Player> teamA = fixedMatch.team(Match.Team.A);
+        boolean pairedTogether = (teamA.contains(a) && teamA.contains(b)) || (!teamA.contains(a) && !teamA.contains(b));
+        assertTrue(pairedTogether);
+    }
+
     private void assertPlayerConservation(Set<UUID> expectedIds) {
         assertEquals(expectedIds.size(), session.getPlayers().size());
         OpenPlaySession.Snapshot snap = session.snapshot();
         List<UUID> activeIds = new ArrayList<>();
         for (Player waitingPlayer : snap.waiting()) {
             activeIds.add(waitingPlayer.id());
+        }
+        for (Player pendingPlayer : session.getPendingPlayers()) {
+            activeIds.add(pendingPlayer.id());
         }
         for (OpenPlaySession.CourtView court : snap.courts()) {
             for (Optional<Player> slot : court.slots()) {
