@@ -181,6 +181,11 @@
 }
 .player-tile {
     -fx-cursor: default;
+    -fx-background-radius: 12;
+    -fx-padding: 4;
+}
+.player-tile:hover {
+    -fx-background-color: #f4e8da;
 }
 .paddle-name {
     -fx-font-size: 12px;
