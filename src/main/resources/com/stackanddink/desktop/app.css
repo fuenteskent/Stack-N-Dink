@@ -182,6 +182,30 @@
 .player-tile {
     -fx-cursor: default;
 }
+.draggable-paddle {
+    -fx-cursor: open-hand;
+}
+.queue-gap, .court-slot, .player-tile {
+    -fx-background-radius: 12;
+}
+.queue-gap:drop-target, .court-slot:drop-target, .player-tile:drop-target {
+    -fx-background-color: #f1ceb9;
+    -fx-border-color: #96583c;
+    -fx-border-radius: 12;
+    -fx-border-width: 2;
+    -fx-border-insets: -2;
+}
+.team-label {
+    -fx-text-fill: #40533f;
+    -fx-font-size: 13px;
+    -fx-font-weight: 800;
+}
+.viewing-mode .court-title {
+    -fx-font-size: 29px;
+}
+.viewing-mode .court-status, .viewing-mode .team-label, .viewing-mode .paddle-name {
+    -fx-font-size: 15px;
+}
 .paddle-name {
     -fx-font-size: 12px;
     -fx-text-fill: #b35d40;
