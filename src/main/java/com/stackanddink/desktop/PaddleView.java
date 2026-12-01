@@ -41,10 +41,14 @@ public final class PaddleView {
     }
 
     public static VBox playerTile(Player player, int index) {
-        Label label = new Label(player.name());
+        return playerTile(player, index, false);
+    }
+
+    public static VBox playerTile(Player player, int index, boolean linked) {
+        Label label = new Label((linked ? "🔗 " : "") + player.name());
         label.getStyleClass().add("paddle-name");
         label.setMaxWidth(100);
-        label.setTooltip(new Tooltip(player.name()));
+        label.setTooltip(new Tooltip(player.name() + (linked ? " · Fixed partner" : "")));
 
         Pane paddle = paddleArt(index, false);
         VBox tile = new VBox(4, label, paddle);
@@ -53,7 +57,7 @@ public final class PaddleView {
         tile.setMinWidth(94);
         tile.setPrefWidth(94);
         tile.setMaxWidth(94);
-        tile.setAccessibleText(player.name());
+        tile.setAccessibleText(player.name() + (linked ? ", fixed partner" : ""));
         return tile;
     }
 
