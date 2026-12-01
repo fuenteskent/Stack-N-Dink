@@ -6,7 +6,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-/** `mode` records the organizer's preview selection at start. */
+/** `mode` records the scheduling policy for this match. */
 public record Match(UUID id, int courtNumber, List<Player> players, StackingMode mode) {
     public Match {
         players = List.copyOf(players);

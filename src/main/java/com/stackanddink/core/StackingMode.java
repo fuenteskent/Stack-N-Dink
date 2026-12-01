@@ -1,6 +1,6 @@
 package com.stackanddink.core;
 
-/** Future scheduling modes. The selection is informational during Milestone 1. */
+/** Scheduling modes shown in the organizer's picker. */
 public enum StackingMode {
     WIN_WIN_LOSE_LOSE("Win-Win-Lose-Lose"),
     FIFO("FIFO"),
@@ -16,8 +16,12 @@ public enum StackingMode {
         this.label = label;
     }
 
+    public boolean isLive() {
+        return this == FIFO || this == WIN_WIN_LOSE_LOSE || this == WINNER_STAYS;
+    }
+
     @Override
     public String toString() {
-        return label + " (Coming Soon)";
+        return isLive() ? label : label + " (Coming Soon)";
     }
 }
