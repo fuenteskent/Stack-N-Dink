@@ -47,7 +47,7 @@ public class StackAndDinkApp extends Application {
 
     private final OpenPlaySession session = new OpenPlaySession();
     private final VBox courtsColumn = new VBox(24);
-    private final HBox waitingRow = new HBox(12);
+    private final HBox waitingRow = new HBox(18);
     private final Label waitingCount = new Label();
 
     @Override
@@ -59,7 +59,7 @@ public class StackAndDinkApp extends Application {
         root.setTop(top);
 
         courtsColumn.setAlignment(Pos.TOP_CENTER);
-        courtsColumn.setPadding(new Insets(16, 12, 24, 12));
+        courtsColumn.setPadding(new Insets(16, 12, 48, 12));
         courtsColumn.getStyleClass().add("courts-column");
 
         ScrollPane courtsScroll = new ScrollPane(courtsColumn);
@@ -134,6 +134,7 @@ public class StackAndDinkApp extends Application {
         waitingCount.getStyleClass().add("section-heading");
         Button addPlayer = new Button("+ Add Player");
         addPlayer.getStyleClass().addAll("outline-button", "add-player-button");
+        addPlayer.setMinWidth(Button.USE_PREF_SIZE);
         addPlayer.setOnAction(e -> promptAddPlayer());
         HBox header = new HBox(20, waitingCount, new Pane(), addPlayer);
         HBox.setHgrow(header.getChildren().get(1), Priority.ALWAYS);
@@ -147,9 +148,9 @@ public class StackAndDinkApp extends Application {
         queueScroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.AS_NEEDED);
         queueScroll.setVbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
         queueScroll.setPannable(true);
-        queueScroll.setPrefHeight(166);
-        queueScroll.setMinHeight(166);
-        queueScroll.setMaxHeight(166);
+        queueScroll.setPrefHeight(182);
+        queueScroll.setMinHeight(182);
+        queueScroll.setMaxHeight(182);
 
         VBox queuePanel = new VBox(8, header, queueScroll);
         queuePanel.setPadding(new Insets(18, 26, 10, 26));
