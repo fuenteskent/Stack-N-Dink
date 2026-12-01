@@ -1,0 +1,26 @@
+name: Java Maven CI
+
+on:
+  push:
+    branches: [ main, 'feature/**', 'chore/**' ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  test:
+    name: Build and Run JUnit Tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: maven
+
+      - name: Build and run JUnit tests
+        run: mvn clean test
