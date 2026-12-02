@@ -7,7 +7,7 @@ public enum StackingMode {
     WINNER_STAYS("Winner Stays"),
     ROTATING_PARTNERS("Rotating Partners"),
     SKILL_BASED("Skill-Based Matchmaking"),
-    ROUND_ROBIN("Round Robin"),
+    ROUND_ROBIN("Fixed Partners / Round Robin"),
     TOURNAMENT("Tournament");
 
     private final String label;
@@ -20,8 +20,20 @@ public enum StackingMode {
         return this == FIFO || this == WIN_WIN_LOSE_LOSE || this == WINNER_STAYS;
     }
 
+    public boolean isScheduled() {
+        return isRoundSchedule() || this == TOURNAMENT;
+    }
+
+    public boolean isRoundSchedule() {
+        return this == ROTATING_PARTNERS || this == ROUND_ROBIN;
+    }
+
+    public boolean isAvailable() {
+        return isLive() || isScheduled();
+    }
+
     @Override
     public String toString() {
-        return isLive() ? label : label + " (Coming Soon)";
+        return isAvailable() ? label : label + " (Coming Soon)";
     }
 }

@@ -1,23 +1,30 @@
 import com.stackanddink.core.StackingMode;
+import com.stackanddink.core.SchedulePlan;
 import com.stackanddink.desktop.StackAndDinkApp;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import java.util.function.BooleanSupplier;
+import javafx.animation.KeyFrame;
+import javafx.animation.Timeline;
 import javafx.application.Application;
 import javafx.application.Platform;
 import javafx.scene.Node;
 import javafx.scene.Parent;
 import javafx.scene.control.Button;
+import javafx.scene.control.CheckBox;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.DialogPane;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListView;
+import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
 import javafx.scene.input.MouseButton;
 import javafx.scene.input.MouseEvent;
 import javafx.stage.Stage;
 import javafx.stage.Window;
+import javafx.util.Duration;
 
 /** Development smoke check through the real JavaFX scene and dialogs. */
 public class LiveAlgorithmsGuiSmoke {
@@ -35,6 +42,7 @@ public class LiveAlgorithmsGuiSmoke {
             Platform.runLater(() -> {
                 try {
                     smoke(stage);
+                    scheduledSmoke();
                     exitCode = 0;
                 } catch (Throwable error) {
                     error.printStackTrace();
@@ -45,14 +53,203 @@ public class LiveAlgorithmsGuiSmoke {
         }
     }
 
+    private static void scheduledSmoke() {
+        Stage stage = new Stage();
+        new StackAndDinkApp().start(stage);
+        stage.setWidth(820);
+        stage.setHeight(690);
+        Parent root = stage.getScene().getRoot();
+        @SuppressWarnings("unchecked")
+        ComboBox<StackingMode> mode = (ComboBox<StackingMode>) root.lookup(".mode-picker");
+        select(mode, StackingMode.ROTATING_PARTNERS);
+        dialog("Add Players", pane -> {
+            ((TextArea) pane.lookup(".text-area")).setText("A\nB\nC\nD\nE\nF\nG\nH");
+            click(pane, "OK");
+        }, () -> click(root, "+ Add Player"));
+        root.lookupAll(".add-court-button").stream().map(Button.class::cast).findFirst().orElseThrow().fire();
+        ScrollPane courtScroll = (ScrollPane) root.lookup(".courts-scroll");
+        if (courtScroll == null) {
+            courtScroll = root.lookupAll(".scroll-pane").stream().map(ScrollPane.class::cast)
+                .filter(pane -> pane.getContent().lookup(".court-card") != null).findFirst().orElseThrow();
+        }
+        root.applyCss();
+        root.layout();
+        check(courtScroll.getContent().getLayoutBounds().getHeight() > courtScroll.getViewportBounds().getHeight(),
+            "vertical court content exceeds the minimum-size viewport");
+        courtScroll.setVvalue(1);
+        equal(1.0, courtScroll.getVvalue());
+        courtScroll.setVvalue(0);
+        var queueScroll = (ScrollPane) root.lookup(".queue-scroll");
+        check(queueScroll.getContent().getLayoutBounds().getWidth() > queueScroll.getViewportBounds().getWidth(),
+            "horizontal paddle content exceeds the minimum-size viewport");
+        queueScroll.setHvalue(1);
+        equal(1.0, queueScroll.getHvalue());
+        queueScroll.setHvalue(0);
+        dialog("Generate Schedule", pane -> {
+            var participants = list(pane, "Participating players").getSelectionModel();
+            participants.clearSelection();
+            participants.selectIndices(0, 1, 2, 3);
+            list(pane, "Courts for the schedule").getSelectionModel().selectAll();
+            combo(pane, "Schedule length unit").getSelectionModel().select(SchedulePlan.Length.ROUNDS.ordinal());
+            var requestedLength = (TextField) pane.lookupAll(".text-field").stream()
+                .filter(node -> "Requested schedule length".equals(node.getAccessibleText())).findFirst().orElseThrow();
+            requestedLength.setText("3");
+            click(pane, "Generate Schedule");
+            awaitEnabled(button(pane, "Find Shorter Plan"));
+            click(pane, "Find Shorter Plan");
+            awaitEnabled(button(pane, "Approve and Start"));
+            containsTextArea(pane, "2 matches in 2 rounds");
+            participants.selectAll();
+            click(pane, "Generate Schedule");
+            awaitEnabled(button(pane, "Approve and Start"));
+            containsTextArea(pane, "4 matches in 2 rounds");
+            containsTextArea(pane, "Checkpoint round 2");
+            click(pane, "Approve and Start");
+        }, () -> click(root, "Generate Schedule"));
+        equal(4, paddles(root, 0).size());
+        equal(4, paddles(root, 1).size());
+        click(court(root, 0), "Start Game");
+        click(court(root, 1), "Start Game");
+        click(root, "Viewing Mode");
+        scoredResult(court(root, 1), "End Game", true);
+        equal(0, paddles(root, 1).size());
+        containsLabel(root, "Round 1 · 1 match complete");
+        dialog("Scheduled Fixtures", pane -> {
+            containsTextArea(pane, "Team A won");
+            click(pane, "Close");
+        }, () -> click(root, "View Schedule"));
+        scoredResult(court(root, 0), "End Game", false);
+        containsLabel(root, "Round 2");
+        click(root, "Exit Viewing Mode");
+        click(root, "Undo");
+        containsLabel(root, "Round 1");
+        scoredResult(court(root, 0), "End Game", false);
+        finishScheduledUi(root, 2);
+        containsLabel(root, "Schedule complete");
+
+        select(mode, StackingMode.ROUND_ROBIN);
+        dialog("Add Players", pane -> {
+            ((TextArea) pane.lookup(".text-area")).setText("Guest");
+            click(pane, "OK");
+        }, () -> click(root, "+ Add Player"));
+        dialog("Generate Schedule", pane -> {
+            createFourTeams(pane);
+            click(pane, "Generate Schedule");
+            containsLabel(pane, "explicitly exclude");
+            ((CheckBox) pane.lookup(".check-box")).fire();
+            click(pane, "Generate Schedule");
+            awaitEnabled(button(pane, "Approve and Start"));
+            containsTextArea(pane, "cycle 1");
+            containsTextArea(pane, "Team schedules");
+            click(pane, "Approve and Start");
+        }, () -> click(root, "Generate Schedule"));
+        finishScheduledUi(root, 2);
+        containsLabel(root, "Schedule complete");
+
+        select(mode, StackingMode.TOURNAMENT);
+        dialog("Set Up Tournament", pane -> {
+            createFourTeams(pane);
+            ((CheckBox) pane.lookup(".check-box")).fire();
+            click(pane, "Preview Random Draw");
+            containsTextArea(pane, "Final");
+            click(pane, "Arrange Matchups");
+            var top = combo(pane, "Opening game 1 top team");
+            var bottom = combo(pane, "Opening game 1 bottom team");
+            int first = top.getSelectionModel().getSelectedIndex();
+            int second = bottom.getSelectionModel().getSelectedIndex();
+            top.getSelectionModel().select(second);
+            bottom.getSelectionModel().select(first);
+            click(pane, "Preview Manual Draw");
+            containsTextArea(pane, "Winner of R1 game 1");
+            click(pane, "Approve and Start");
+        }, () -> click(root, "Set Up Tournament"));
+        dialog("Tournament Bracket", pane -> {
+            containsTextArea(pane, "Court 1");
+            containsTextArea(pane, "Upcoming");
+            click(pane, "Close");
+        }, () -> click(root, "View Bracket"));
+        click(root, "Viewing Mode");
+        finishScheduledUi(root, 3);
+        containsLabel(root, "Champion");
+        click(root, "Exit Viewing Mode");
+        click(root, "Undo");
+        containsLabel(root, "2 of 3 matches complete");
+        scoredResult(court(root, 0), "End Game", false);
+        containsLabel(root, "Champion");
+        click(root, "History");
+        Stage history = Window.getWindows().stream().filter(Stage.class::isInstance).map(Stage.class::cast)
+            .filter(window -> window.getOwner() == stage && "Stack-N-Dink Match History".equals(window.getTitle()))
+            .findFirst().orElseThrow();
+        containsLabel(history.getScene().getRoot(), "Stacking mode: Tournament");
+        stage.close();
+        System.out.println("PASS: scheduled inputs, scroll viewport, approvals, team setup, draws, bracket, modes, results and Undo");
+    }
+
+    private static void finishScheduledUi(Parent root, int matches) {
+        for (int i = 0; i < matches; i++) {
+            Parent current = List.of(court(root, 0), court(root, 1)).stream().filter(card ->
+                card.lookupAll(".button").stream().map(Button.class::cast).anyMatch(b -> "Start Game".equals(b.getText())))
+                .findFirst().orElseThrow();
+            click(current, "Start Game");
+            String title = current.lookupAll(".court-title").stream().map(Label.class::cast).findFirst().orElseThrow().getText();
+            int index = title.endsWith(" 1") ? 0 : 1;
+            scoredResult(court(root, index), "End Game", false);
+        }
+    }
+
+    private static void createFourTeams(DialogPane pane) {
+        for (int i = 0; i < 4; i++) {
+            combo(pane, "First player").getSelectionModel().select(0);
+            combo(pane, "Second player").getSelectionModel().select(1);
+            click(pane, "Add Team");
+        }
+        equal(4, list(pane, "Participating teams").getSelectionModel().getSelectedItems().size());
+    }
+
+    private static ComboBox<?> combo(Parent root, String accessibleText) {
+        return root.lookupAll(".combo-box").stream().filter(node -> accessibleText.equals(node.getAccessibleText()))
+            .map(node -> (ComboBox<?>) node).findFirst().orElseThrow();
+    }
+
+    private static ListView<?> list(Parent root, String accessibleText) {
+        return root.lookupAll(".list-view").stream().filter(node -> accessibleText.equals(node.getAccessibleText()))
+            .map(node -> (ListView<?>) node).findFirst().orElseThrow();
+    }
+
+    private static void containsTextArea(Parent root, String text) {
+        check(root.lookupAll(".text-area").stream().map(TextArea.class::cast).anyMatch(area -> area.getText().contains(text)),
+            "Expected document text: " + text);
+    }
+
+    private static void awaitEnabled(Button button) {
+        BooleanSupplier ready = () -> !button.isDisabled();
+        if (ready.getAsBoolean()) {
+            return;
+        }
+        Object key = new Object();
+        int[] pulses = {0};
+        var timeline = new Timeline(new KeyFrame(Duration.millis(50), event -> {
+            if (ready.getAsBoolean() || ++pulses[0] >= 140) {
+                Platform.exitNestedEventLoop(key, null);
+            }
+        }));
+        timeline.setCycleCount(Timeline.INDEFINITE);
+        timeline.play();
+        Platform.enterNestedEventLoop(key);
+        timeline.stop();
+        check(ready.getAsBoolean(), "schedule proposal was approved for review within the timeout");
+    }
+
     private static void smoke(Stage stage) {
         Parent root = stage.getScene().getRoot();
         @SuppressWarnings("unchecked")
         ComboBox<StackingMode> mode = (ComboBox<StackingMode>) root.lookup(".mode-picker");
         equal(StackingMode.FIFO, mode.getValue());
         equal(3L, mode.getItems().stream().filter(StackingMode::isLive).count());
-        equal(4L, mode.getItems().stream().filter(value -> value.toString().endsWith("(Coming Soon)")).count());
-        select(mode, StackingMode.TOURNAMENT);
+        equal(3L, mode.getItems().stream().filter(StackingMode::isScheduled).count());
+        equal(List.of(StackingMode.SKILL_BASED), mode.getItems().stream()
+            .filter(value -> value.toString().endsWith("(Coming Soon)")).toList());
+        select(mode, StackingMode.SKILL_BASED);
         equal(StackingMode.FIFO, mode.getValue());
         for (String player : List.of("A", "B", "C", "D")) {
             dialog("Add Player | Stack-N-Dink", pane -> {
@@ -216,8 +413,11 @@ public class LiveAlgorithmsGuiSmoke {
 
     private static Button button(Parent parent, String text) {
         if (parent instanceof DialogPane pane) {
-            return pane.getButtonTypes().stream().filter(type -> text.equals(type.getText())).map(pane::lookupButton)
-                .map(Button.class::cast).findFirst().orElseThrow();
+            var footer = pane.getButtonTypes().stream().filter(type -> text.equals(type.getText())).map(pane::lookupButton)
+                .map(Button.class::cast).findFirst();
+            if (footer.isPresent()) {
+                return footer.get();
+            }
         }
         return parent.lookupAll(".button").stream().filter(Button.class::isInstance).map(Button.class::cast)
             .filter(button -> text.equals(button.getText())).findFirst().orElseThrow();
