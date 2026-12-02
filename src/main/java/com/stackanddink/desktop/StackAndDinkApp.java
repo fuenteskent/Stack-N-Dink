@@ -83,10 +83,16 @@ public class StackAndDinkApp extends Application {
     private final ScrollPane queueScroll = new ScrollPane(waitingRow);
     private final Label waitingCount = new Label();
     private final Label feedback = new Label();
+    private final Label eventStatus = new Label();
     private final Button undo = new Button("Undo");
     private final Button viewing = new Button("Viewing Mode");
     private final Button fillCourts = actionButton("Fill Courts", () -> runCommand(session::fillAvailableCourts));
     private final Button winLimit = actionButton("Win Limit", this::promptWinLimit);
+    private final Button scheduleSetup = actionButton("Generate Schedule", this::openScheduleSetup);
+    private final Button scheduleView = actionButton("View Schedule", this::viewScheduledPlay);
+    private final Button endSchedule = actionButton("End Schedule", this::endScheduledPlay);
+    private final Button assignTournament = actionButton("Assign Court",
+        () -> TournamentDialog.chooseAssignment(this.stage, session, this::runCommand));
     private final ComboBox<StackingMode> modes = new ComboBox<>(
         FXCollections.observableArrayList(StackingMode.values()));
     private final VBox historyRows = new VBox(10);
@@ -192,11 +198,10 @@ public class StackAndDinkApp extends Application {
         modes.setOnAction(event -> {
             StackingMode selected = modes.getValue();
             if (selected != null && selected != session.snapshot().mode()) {
-                if (selected.isLive()) {
+                if (selected.isAvailable()) {
                     runCommand(() -> session.setStackingMode(selected));
-                } else {
-                    modes.setValue(session.snapshot().mode());
                 }
+                modes.setValue(session.snapshot().mode());
             }
         });
 
@@ -204,9 +209,15 @@ public class StackAndDinkApp extends Application {
         feedback.getStyleClass().add("court-footnote");
         feedback.managedProperty().bind(feedback.visibleProperty());
         feedback.visibleProperty().bind(feedback.textProperty().isNotEmpty());
-        winLimit.managedProperty().bind(winLimit.visibleProperty());
-        HBox modeControls = new HBox(10, modes, winLimit);
-        VBox top = new VBox(10, heading, modeControls, feedback);
+        for (Button button : List.of(winLimit, scheduleSetup, scheduleView, endSchedule, assignTournament)) {
+            button.managedProperty().bind(button.visibleProperty());
+        }
+        eventStatus.setWrapText(true);
+        eventStatus.getStyleClass().add("court-footnote");
+        eventStatus.visibleProperty().bind(eventStatus.textProperty().isNotEmpty());
+        eventStatus.managedProperty().bind(eventStatus.visibleProperty());
+        HBox modeControls = new HBox(10, modes, winLimit, scheduleSetup, scheduleView, assignTournament, endSchedule);
+        VBox top = new VBox(10, heading, modeControls, eventStatus, feedback);
         top.getStyleClass().add("app-header");
         return top;
     }
@@ -241,7 +252,7 @@ public class StackAndDinkApp extends Application {
     }
 
     private void promptAddPlayer() {
-        if (wwll()) {
+        if (wwll() || session.snapshot().mode().isScheduled()) {
             Dialog<ButtonType> dialog = new Dialog<>();
             dialog.initOwner(stage);
             dialog.setTitle("Add Players");
@@ -286,14 +297,67 @@ public class StackAndDinkApp extends Application {
         Snapshot snapshot = session.snapshot();
         modes.setValue(snapshot.mode());
         undo.setDisable(!snapshot.canUndo());
-        fillCourts.setVisible(snapshot.mode() == StackingMode.WIN_WIN_LOSE_LOSE);
+        fillCourts.setVisible(snapshot.mode().isLive());
         winLimit.setVisible(!viewingMode && snapshot.mode() == StackingMode.WINNER_STAYS);
+        refreshEventControls(snapshot.mode());
         if (!viewingMode) {
             refreshQueue(snapshot);
         }
         refreshCourts(snapshot);
         if (historyWindow != null && historyWindow.isShowing()) {
             refreshHistory();
+        }
+    }
+
+    private void openScheduleSetup() {
+        try {
+            if (tournamentMode()) {
+                TournamentDialog.open(stage, session, this::runCommand);
+            } else {
+                ScheduleDialog.open(stage, session, session.scheduledLineupsLocked(), this::runCommand);
+            }
+        } catch (IllegalArgumentException exception) {
+            feedback.setText(exception.getMessage());
+        }
+    }
+
+    private void refreshEventControls(StackingMode mode) {
+        boolean tournament = mode == StackingMode.TOURNAMENT;
+        boolean locked = session.scheduledLineupsLocked();
+        scheduleSetup.setVisible(!viewingMode && mode.isScheduled() && (!tournament || !locked));
+        scheduleSetup.setText(tournament ? "Set Up Tournament" : locked ? "Replan" : "Generate Schedule");
+        scheduleView.setText(tournament ? "View Bracket" : "View Schedule");
+        scheduleView.setVisible(session.scheduleProgress().isPresent() || session.tournamentProgress().isPresent());
+        endSchedule.setText(tournament ? "End Tournament" : "End Schedule");
+        endSchedule.setVisible(!viewingMode && locked);
+        assignTournament.setVisible(!viewingMode && tournament && locked && !session.tournamentAssignableGames().isEmpty()
+            && !session.tournamentAssignableCourts().isEmpty());
+        String scheduleStatus = session.scheduleProgress().map(progress -> progress.finished() ? "Schedule complete"
+            : "Round " + (progress.played().size() + 1) + " · " + progress.results().size()
+                + (progress.results().size() == 1 ? " match complete" : " matches complete")).orElse("");
+        String status = session.tournamentProgress().map(progress -> progress.champion()
+            .map(team -> "Champion · " + TournamentDialog.name(team, TournamentDialog.nameMap(session)))
+            .orElse(progress.results().size() + " of " + (progress.bracket().teams().size() - 1) + " matches complete"))
+            .orElse(scheduleStatus);
+        eventStatus.setText(status);
+    }
+
+    private boolean tournamentMode() {
+        return session.snapshot().mode() == StackingMode.TOURNAMENT;
+    }
+
+    private void viewScheduledPlay() {
+        if (tournamentMode()) {
+            TournamentDialog.showProgress(stage, session);
+        } else {
+            ScheduleDialog.showProgress(stage, session);
+        }
+    }
+
+    private void endScheduledPlay() {
+        String event = tournamentMode() ? "Tournament" : "Schedule";
+        if (confirm("End " + event, "Release the remaining fixtures and keep completed games?")) {
+            runCommand(session::endScheduledPlay);
         }
     }
 
@@ -390,7 +454,7 @@ public class StackAndDinkApp extends Application {
             remove.setAccessibleText("Remove Court " + number);
             remove.setTooltip(new Tooltip("Remove Court " + number));
             boolean occupied = court.slots().stream().anyMatch(Optional::isPresent);
-            remove.setDisable(court.status() == Status.PLAYING || (occupied && !wwll()));
+            remove.setDisable(court.status() == Status.PLAYING || (occupied && !wwll()) || session.courtReservedForEvent(number));
             remove.setOnAction(event -> {
                 String question = occupied ? "Remove this court and return its players to the waiting queue?"
                     : "Remove this empty court from the session?";
@@ -410,7 +474,8 @@ public class StackAndDinkApp extends Application {
         footer.getStyleClass().add("court-footer");
         footer.setMinHeight(42);
         footer.setPrefHeight(42);
-        if (court.status() == Status.READY) {
+        boolean planned = session.snapshot().mode().isScheduled();
+        if (court.status() == Status.READY && (!planned || session.fixtureOnCourt(number).isPresent())) {
             session.readyMatch(number).ifPresentOrElse(
                 match -> footer.getChildren().add(actionButton("Finish Game", () -> showEndGame(match))),
                 () -> footer.getChildren().add(actionButton("Start Game", () -> runCommand(() -> session.startMatch(number)))));
@@ -429,7 +494,8 @@ public class StackAndDinkApp extends Application {
             footer.getChildren().add(actionButton("Resume Autofill", () -> runCommand(() -> session.resumeAutofill(number))));
         }
         if (footer.getChildren().isEmpty()) {
-            Label note = new Label(court.autofillPaused() ? "Autofill paused" : "Waiting for players");
+            Label note = new Label(court.autofillPaused() ? "Autofill paused"
+                : planned ? "Waiting for scheduled fixture" : "Waiting for players");
             note.getStyleClass().add("court-footnote");
             footer.getChildren().add(note);
         }
@@ -489,7 +555,7 @@ public class StackAndDinkApp extends Application {
             target.getStyleClass().add("court-slot");
             target.setPrefSize(166, 117);
             target.relocate(index % 2 == 0 ? 87 : 337, index < 2 ? 20 : 156);
-            if (!viewingMode && court.status() != Status.PLAYING) {
+            if (!viewingMode && court.status() != Status.PLAYING && !session.scheduledLineupsLocked()) {
                 wirePositionDrop(target, position);
                 if (player != null) {
                     wireDrag(occupant, player, position, revision);
