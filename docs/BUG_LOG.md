@@ -44,6 +44,8 @@ Full reproduction steps and root causes are recorded in [`docs/development/M2_ER
 | `M5-01` | `M5_ERROR_LOG.md` | Java Compilation | Unqualified `stage` reference in button field initializer caused `illegal forward reference` in `StackAndDinkApp.java`; resolved by qualifying with `this.stage`. | Fixed by developer |
 | `M5-02` | `M5_ERROR_LOG.md` | Search State Isolation | Interrupted fairness search pass could mutate shared `ScheduleSearch.initialUsed` bit set; resolved by cloning bit sets per search attempt. | Fixed by developer |
 | `M7-01` | `M7_ERROR_LOG.md` | Scheduling Feasibility | Six fixed teams on one court for 10 matches with a two-round rest constraint is mathematically infeasible; generator returns infeasibility proof and test uses two courts. | Fixed by developer |
+| `M6-DEV-01` – `M6-DEV-07` | `M6_ERROR_LOG.md` | Adaptive Skill & FIFO Shuffle | Added `Skill-Based Matchmaking` (`AdaptiveSkill`) and randomized `FIFO` queue returns; aligned `TC-020`, `TC-021`, `TC-024`, and added `TC-029`. | Verified by QA (`TC-029`) |
+| `M7-02` | `M7_ERROR_LOG.md` | Multi-Court Checkpoints | Fixed round-checkpoint preview scoring so intermediate multi-court fixtures are evaluated accurately during replanning. | Fixed by developer |
 | `M8-01` | `M8_ERROR_LOG.md` | GUI Automation Access | Automated Computer Use input timed out during window control approval; verified via synthetic JavaFX events, with physical input check queued for QA. | Pending physical QA |
 
 ---

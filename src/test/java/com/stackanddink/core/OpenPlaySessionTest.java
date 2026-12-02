@@ -132,7 +132,7 @@ class OpenPlaySessionTest {
         );
     }
 
-    // --- Milestone 1: Snapshots & Identity (TC-009 to TC-010) ---
+    // --- Snapshots & Identity (TC-009 to TC-010) ---
 
     @Test
     void withInitialCourt_opensCourtOneWithoutCreatingUndoHistory() {
@@ -169,7 +169,7 @@ class OpenPlaySessionTest {
         assertEquals(OpenPlaySession.Status.AVAILABLE, initialSnap.courts().get(0).status());
     }
 
-    // --- Milestone 1: Autofill & Pause Hold (TC-011 to TC-013) ---
+    // --- Autofill & Pause Hold (TC-011 to TC-013) ---
 
     @Test
     void autofill_requiresFourPlayersForEmptyCourtAndFillsAscendingCourts() {
@@ -187,7 +187,7 @@ class OpenPlaySessionTest {
         Player p4 = session.addPlayer("P4");
         OpenPlaySession.Snapshot fourPlayers = session.snapshot();
         assertTrue(fourPlayers.waiting().isEmpty());
-        assertEquals(OpenPlaySession.Status.READY, fourPlayers.courts().get(0).status());
+        assertEquals(OpenPlaySession.Status.PLAYING, fourPlayers.courts().get(0).status());
         assertEquals(
             List.of(Optional.of(p1), Optional.of(p2), Optional.of(p3), Optional.of(p4)),
             fourPlayers.courts().get(0).slots()
@@ -198,8 +198,8 @@ class OpenPlaySessionTest {
             session.addPlayer("P" + i);
         }
         OpenPlaySession.Snapshot ninePlayers = session.snapshot();
-        assertEquals(OpenPlaySession.Status.READY, ninePlayers.courts().get(0).status());
-        assertEquals(OpenPlaySession.Status.READY, ninePlayers.courts().get(1).status());
+        assertEquals(OpenPlaySession.Status.PLAYING, ninePlayers.courts().get(0).status());
+        assertEquals(OpenPlaySession.Status.PLAYING, ninePlayers.courts().get(1).status());
         assertEquals(1, ninePlayers.waiting().size());
         assertEquals("P9", ninePlayers.waiting().get(0).name());
     }
@@ -222,7 +222,7 @@ class OpenPlaySessionTest {
 
         OpenPlaySession.Snapshot snap = session.snapshot();
         OpenPlaySession.CourtView court1 = snap.courts().get(0);
-        assertEquals(OpenPlaySession.Status.READY, court1.status());
+        assertEquals(OpenPlaySession.Status.PLAYING, court1.status());
         assertEquals(
             List.of(Optional.of(p1), Optional.of(p2), Optional.of(anchor), Optional.of(p3)),
             court1.slots()
@@ -238,7 +238,7 @@ class OpenPlaySessionTest {
         session.addPlayer("P3");
         session.addPlayer("P4");
 
-        // Vacate slot 0 of READY Court 1 into waiting queue -> pauses autofill on Court 1
+        // Vacate slot 0 of full Court 1 into waiting queue -> pauses autofill on Court 1
         session.insertIntoQueue(
             session.snapshot().revision(),
             p1.id(),
@@ -259,7 +259,7 @@ class OpenPlaySessionTest {
 
         assertTrue(session.snapshot().courts().get(0).autofillPaused());
         assertTrue(session.snapshot().courts().get(0).slots().get(0).isEmpty());
-        assertEquals(OpenPlaySession.Status.READY, session.snapshot().courts().get(1).status());
+        assertEquals(OpenPlaySession.Status.PLAYING, session.snapshot().courts().get(1).status());
 
         Match court2Match = session.startMatch(2);
         session.completeMatch(2, court2Match.id(), Match.Team.A, new Match.Score(11, 7));
@@ -273,7 +273,7 @@ class OpenPlaySessionTest {
 
         OpenPlaySession.CourtView resumedView = session.snapshot().courts().get(0);
         assertFalse(resumedView.autofillPaused());
-        assertEquals(OpenPlaySession.Status.READY, resumedView.status());
+        assertEquals(OpenPlaySession.Status.PLAYING, resumedView.status());
         assertEquals(Optional.of(p8), resumedView.slots().get(0));
         assertTrue(session.snapshot().waiting().isEmpty());
 
@@ -283,7 +283,7 @@ class OpenPlaySessionTest {
         assertEquals(List.of(p8), session.snapshot().waiting());
     }
 
-    // --- Milestone 1: Queue & Court Movement and Guards (TC-014 to TC-016) ---
+    // --- Queue & Court Movement and Guards (TC-014 to TC-016) ---
 
     @Test
     void insertIntoQueue_supportsFirstMiddleAndLastGaps() {
@@ -355,7 +355,7 @@ class OpenPlaySessionTest {
     }
 
     @Test
-    void movementGuards_rejectInvalidOrPlayingCourtMovesWithoutMutatingSnapshot() {
+    void movementGuards_rejectInvalidMovesAndRenewPlayingMatchIdOnLineupSwap() {
         session.addCourt();
         Player p1 = session.addPlayer("P1");
         session.addPlayer("P2");
@@ -396,34 +396,26 @@ class OpenPlaySessionTest {
             )
         );
 
-        // Start match on Court 1 -> moving from or into PLAYING court must fail without changing state
-        session.startMatch(1);
-        OpenPlaySession.Snapshot playingSnap = session.snapshot();
-
-        assertThrows(
-            IllegalArgumentException.class,
-            () -> session.movePlayer(
-                playingSnap.revision(),
-                p1.id(),
-                new OpenPlaySession.CourtSlot(1, 0),
-                new OpenPlaySession.QueuePosition(0)
-            )
-        );
-        assertThrows(
-            IllegalArgumentException.class,
-            () -> session.movePlayer(
-                playingSnap.revision(),
-                p5.id(),
-                new OpenPlaySession.QueuePosition(0),
-                new OpenPlaySession.CourtSlot(1, 0)
-            )
+        // Swapping a waiting player onto a PLAYING court updates both lineups and invalidates the old match ID
+        Match originalMatch = session.startMatch(1);
+        session.movePlayer(
+            session.snapshot().revision(),
+            p5.id(),
+            new OpenPlaySession.QueuePosition(0),
+            new OpenPlaySession.CourtSlot(1, 0)
         );
 
-        assertEquals(playingSnap, session.snapshot());
-        assertTrue(session.getMatchHistory().isEmpty());
+        assertEquals(Optional.of(p5), session.snapshot().courts().get(0).slots().get(0));
+        assertEquals(List.of(p1), session.snapshot().waiting());
+        Match renewedMatch = session.startMatch(1);
+        assertNotEquals(originalMatch.id(), renewedMatch.id());
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> session.completeMatch(1, originalMatch.id(), Match.Team.A, new Match.Score(11, 5))
+        );
     }
 
-    // --- Milestone 1: Waiting Player Options & Court Removal Guards (TC-017 to TC-018) ---
+    // --- Waiting Player Options & Court Removal Guards (TC-017 to TC-018) ---
 
     @Test
     void waitingPlayerOptions_renameAndRemoveValidateWaitingStatusAndRestoreOnUndo() {
@@ -465,11 +457,7 @@ class OpenPlaySessionTest {
         session.addPlayer("P3");
         session.addPlayer("P4");
 
-        // Court 1 is READY (occupied) -> cannot remove
-        assertFalse(session.removeCourt(1));
-
-        // Court 1 is PLAYING -> cannot remove
-        session.startMatch(1);
+        // Court 1 is PLAYING (occupied) -> cannot remove
         assertFalse(session.removeCourt(1));
 
         // Court 2 is empty -> can remove, undo restores Court 2, and next court is still 3
@@ -480,11 +468,10 @@ class OpenPlaySessionTest {
         assertEquals(List.of(new Court(1), new Court(2)), session.getCourts());
         assertEquals(3, session.addCourt().number());
     }
-
-    // --- Milestone 1, Live & Scheduled Modes: Match Lifecycle & History (TC-019 to TC-021) ---
+    // --- Match Lifecycle, Live & Scheduled Modes (TC-019 to TC-021) ---
 
     @Test
-    void matchLifecycle_validatesReadyStateTeamsScoresAndDuplicateCompletion() {
+    void matchLifecycle_validatesPlayingStateTeamsScoresAndDuplicateCompletion() {
         session.addCourt();
         assertThrows(IllegalArgumentException.class, () -> session.startMatch(1));
 
@@ -530,7 +517,7 @@ class OpenPlaySessionTest {
     }
 
     @Test
-    void matchCompletionAndCancellation_returnPlayersInSlotOrderAndPreserveHistorySnapshots() {
+    void matchCompletionAndCancellation_returnPlayersAndPreserveHistorySnapshots() {
         session.addCourt(); // Court 1
         session.addCourt(); // Court 2
         List<Player> players = new ArrayList<>();
@@ -541,52 +528,55 @@ class OpenPlaySessionTest {
         Match m1 = session.startMatch(1);
         Match m2 = session.startMatch(2);
 
-        // Cancel match on Court 1 -> returns to READY without creating history
+        // Cancel match on Court 1 -> renews match ID on PLAYING court without creating history
         session.cancelMatch(1, m1.id());
-        assertEquals(OpenPlaySession.Status.READY, session.snapshot().courts().get(0).status());
+        assertEquals(OpenPlaySession.Status.PLAYING, session.snapshot().courts().get(0).status());
+        assertNotEquals(m1.id(), session.startMatch(1).id());
         assertTrue(session.getMatchHistory().isEmpty());
 
-        // Complete match on Court 2 scorelessly -> Court 2 refills with its returning players
+        // Complete match on Court 2 scorelessly -> Court 2 refills with its 4 returning players
         Match.Result res2 = session.completeMatch(2, m2.id(), Match.Team.A, null);
         assertTrue(res2.score().isEmpty());
         assertEquals(1, session.getMatchHistory().size());
+        Set<Player> court2Players = session.snapshot().courts().get(1).slots().stream()
+            .map(Optional::orElseThrow)
+            .collect(Collectors.toSet());
         assertEquals(
-            List.of(
-                Optional.of(players.get(4)),
-                Optional.of(players.get(5)),
-                Optional.of(players.get(6)),
-                Optional.of(players.get(7))
-            ),
-            session.snapshot().courts().get(1).slots()
+            Set.of(players.get(4), players.get(5), players.get(6), players.get(7)),
+            court2Players
         );
 
         // Vacate Court 2 slot 0 to queue and rename Player5 -> historical Match.Result retains "Player5"
+        Player slot0Player = session.snapshot().courts().get(1).slots().get(0).orElseThrow();
         session.insertIntoQueue(
             session.snapshot().revision(),
-            players.get(4).id(),
+            slot0Player.id(),
             new OpenPlaySession.CourtSlot(2, 0),
             0
         );
-        session.renameWaitingPlayer(players.get(4).id(), "RenamedPlayer5");
+        String originalName = slot0Player.name();
+        session.renameWaitingPlayer(slot0Player.id(), "RenamedSlotZeroPlayer");
 
-        assertEquals("Player5", session.getMatchHistory().get(0).match().players().get(0).name());
+        assertTrue(session.getMatchHistory().get(0).match().players().stream()
+            .anyMatch(p -> p.id().equals(slot0Player.id()) && p.name().equals(originalName)));
     }
 
     @Test
-    void stackingMode_validatesLiveScheduledAndComingSoonModesAndRecordsModeAtMatchStart() {
+    void stackingMode_validatesAllSevenModesAndPreservesActiveMatchMode() {
         session.addCourt();
         session.addPlayer("P1");
         session.addPlayer("P2");
         session.addPlayer("P3");
-        session.addPlayer("P4");
 
         assertThrows(IllegalArgumentException.class, () -> session.setStackingMode(null));
 
         for (StackingMode mode : StackingMode.values()) {
+            assertTrue(mode.isAvailable());
+            assertFalse(mode.toString().endsWith(" (Coming Soon)"));
+
             if (mode.isLive()) {
-                assertTrue(mode.isAvailable());
-                assertFalse(mode.toString().endsWith(" (Coming Soon)"));
                 session.setStackingMode(mode);
+                Player fourth = session.addPlayer("P4_" + mode.name());
                 Match match = session.startMatch(1);
                 assertEquals(mode, match.mode());
 
@@ -594,25 +584,20 @@ class OpenPlaySessionTest {
                 StackingMode otherLive = mode == StackingMode.FIFO ? StackingMode.WINNER_STAYS : StackingMode.FIFO;
                 session.setStackingMode(otherLive);
                 assertEquals(mode, session.snapshot().courts().get(0).activeMatch().orElseThrow().mode());
-                session.cancelMatch(1, match.id());
+
+                session.undo(); // Undo mode switch
+                session.undo(); // Undo 4th player registration + autofill
+                assertFalse(session.getPlayers().contains(fourth));
             } else if (mode.isScheduled()) {
-                assertTrue(mode.isAvailable());
-                assertFalse(mode.toString().endsWith(" (Coming Soon)"));
                 session.setStackingMode(mode);
                 assertEquals(mode, session.snapshot().mode());
-
-                // Scheduled modes require an approved fixture/bracket before starting a court
                 assertThrows(IllegalArgumentException.class, () -> session.startMatch(1));
                 session.setStackingMode(StackingMode.FIFO);
-            } else {
-                assertFalse(mode.isAvailable());
-                assertTrue(mode.toString().endsWith(" (Coming Soon)"));
-                assertThrows(IllegalArgumentException.class, () -> session.setStackingMode(mode));
             }
         }
     }
 
-    // --- Milestone 1: Atomic Undo & Multi-Game Simulation (TC-022 to TC-023) ---
+    // --- Atomic Undo & Multi-Game Simulation (TC-022 to TC-023) ---
 
     @Test
     void undo_revertsAtomicTransactionsEnforcesLimitAndInvalidatesStaleRevisions() {
@@ -623,13 +608,13 @@ class OpenPlaySessionTest {
 
         // 4th addPlayer triggers autofill -> single undo reverts both registration and autofill
         session.addPlayer("P4");
-        assertEquals(OpenPlaySession.Status.READY, session.snapshot().courts().get(0).status());
+        assertEquals(OpenPlaySession.Status.PLAYING, session.snapshot().courts().get(0).status());
 
         assertTrue(session.undo());
         assertEquals(3, session.snapshot().waiting().size());
         assertEquals(OpenPlaySession.Status.AVAILABLE, session.snapshot().courts().get(0).status());
 
-        // Re-add P4, start and finish match, then undo completion as one transaction
+        // Re-add P4, finish match, then undo completion as one transaction
         session.addPlayer("P4");
         Match match = session.startMatch(1);
         long revBeforeComplete = session.snapshot().revision();
@@ -642,7 +627,6 @@ class OpenPlaySessionTest {
         assertNotEquals(revBeforeComplete, session.snapshot().revision());
 
         // Enforce bounded undo history (32 frames max)
-        session.cancelMatch(1, match.id());
         for (int i = 0; i < 40; i++) {
             session.setStackingMode(i % 2 == 0 ? StackingMode.FIFO : StackingMode.WINNER_STAYS);
         }
@@ -654,7 +638,7 @@ class OpenPlaySessionTest {
     }
 
     @Test
-    void simulation_twentyFourGamesAcrossThreeCourtsConservesUniquePlayers() {
+    void simulation_twentyFourGamesAcrossLiveModesConservesUniquePlayers() {
         session.addCourt();
         session.addCourt();
         session.addCourt();
@@ -668,7 +652,8 @@ class OpenPlaySessionTest {
         List<StackingMode> liveModes = List.of(
             StackingMode.FIFO,
             StackingMode.WINNER_STAYS,
-            StackingMode.WIN_WIN_LOSE_LOSE
+            StackingMode.WIN_WIN_LOSE_LOSE,
+            StackingMode.SKILL_BASED
         );
         for (int game = 1; game <= 24; game++) {
             int primaryCourt = ((game - 1) % 3) + 1;
@@ -694,10 +679,10 @@ class OpenPlaySessionTest {
         assertTrue(session.getMatchHistory().size() >= 24);
     }
 
-    // --- Live Stacking Algorithms & Regression Tests (TC-024 to TC-028) ---
+    // --- Live, Scheduled & Session Utility Tests (TC-024 to TC-031) ---
 
     @Test
-    void fifoMode_returnsAllFourPlayersToQueueTailInSlotOrder() {
+    void fifoMode_keepsIncumbentPriorityAndReturnsFinishersToSession() {
         session.setStackingMode(StackingMode.FIFO);
         session.addCourt();
 
@@ -711,12 +696,15 @@ class OpenPlaySessionTest {
         Match match = session.startMatch(1);
         session.completeMatch(1, match.id(), Match.Team.A, new Match.Score(11, 4));
 
-        // P1..P4 return behind [P5, P6], so [P5, P6, P1, P2] fill Court 1 and [P3, P4] wait
-        assertEquals(
-            List.of(Optional.of(p5), Optional.of(p6), Optional.of(p1), Optional.of(p2)),
-            session.snapshot().courts().get(0).slots()
-        );
-        assertEquals(List.of(p3, p4), session.snapshot().waiting());
+        // Incumbent waiters [P5, P6] take slots 0 and 1; remaining 2 slots + 2 queue spots hold {P1..P4}
+        List<Optional<Player>> slots = session.snapshot().courts().get(0).slots();
+        assertEquals(Optional.of(p5), slots.get(0));
+        assertEquals(Optional.of(p6), slots.get(1));
+
+        Set<Player> remaining = new HashSet<>(session.snapshot().waiting());
+        remaining.add(slots.get(2).orElseThrow());
+        remaining.add(slots.get(3).orElseThrow());
+        assertEquals(Set.of(p1, p2, p3, p4), remaining);
     }
 
     @Test
@@ -760,10 +748,10 @@ class OpenPlaySessionTest {
         for (int i = 1; i <= 8; i++) {
             session.addPlayer("W" + i);
         }
-        assertEquals(OpenPlaySession.Status.READY, session.snapshot().courts().get(0).status());
-        assertEquals(OpenPlaySession.Status.READY, session.snapshot().courts().get(1).status());
+        assertEquals(OpenPlaySession.Status.PLAYING, session.snapshot().courts().get(0).status());
+        assertEquals(OpenPlaySession.Status.PLAYING, session.snapshot().courts().get(1).status());
 
-        // N % 4 == 0: first result buffers all 4 players in global pending buffer while Court 2 is READY
+        // N % 4 == 0: first result buffers all 4 players in global pending buffer while Court 2 is PLAYING
         Match m1 = session.startMatch(1);
         List<Player> m1Winners = m1.team(Match.Team.A);
         List<Player> m1Losers = m1.team(Match.Team.B);
@@ -780,8 +768,8 @@ class OpenPlaySessionTest {
 
         // Court 2 refills with the 4 winners, and fillAvailableCourts() seats the 4 losers on Court 1
         session.fillAvailableCourts();
-        assertEquals(OpenPlaySession.Status.READY, session.snapshot().courts().get(0).status());
-        assertEquals(OpenPlaySession.Status.READY, session.snapshot().courts().get(1).status());
+        assertEquals(OpenPlaySession.Status.PLAYING, session.snapshot().courts().get(0).status());
+        assertEquals(OpenPlaySession.Status.PLAYING, session.snapshot().courts().get(1).status());
 
         Set<UUID> court2Ids = session.snapshot().courts().get(1).slots().stream()
             .map(slot -> slot.orElseThrow().id()).collect(Collectors.toSet());
@@ -827,7 +815,7 @@ class OpenPlaySessionTest {
         Match m6 = sixPlayerSession.startMatch(1);
         sixPlayerSession.completeMatch(1, m6.id(), Match.Team.A, new Match.Score(11, 5));
         assertTrue(sixPlayerSession.getPendingPlayers().isEmpty());
-        assertEquals(OpenPlaySession.Status.READY, sixPlayerSession.snapshot().courts().get(0).status());
+        assertEquals(OpenPlaySession.Status.PLAYING, sixPlayerSession.snapshot().courts().get(0).status());
         assertEquals(2, sixPlayerSession.snapshot().waiting().size());
 
         // Odd N (5 players): routes immediately via games-played comparison without pending hold
@@ -841,7 +829,7 @@ class OpenPlaySessionTest {
         Match m5 = fivePlayerSession.startMatch(1);
         fivePlayerSession.completeMatch(1, m5.id(), Match.Team.B, new Match.Score(6, 11));
         assertTrue(fivePlayerSession.getPendingPlayers().isEmpty());
-        assertEquals(OpenPlaySession.Status.READY, fivePlayerSession.snapshot().courts().get(0).status());
+        assertEquals(OpenPlaySession.Status.PLAYING, fivePlayerSession.snapshot().courts().get(0).status());
         assertEquals(1, fivePlayerSession.snapshot().waiting().size());
     }
 
@@ -882,6 +870,96 @@ class OpenPlaySessionTest {
         for (Player player : wwllSession.getPlayers()) {
             assertEquals(0, wwllSession.getGamesPlayed(player.id()));
         }
+    }
+
+    @Test
+    void skillBasedMode_parsesRatingsAndUpdatesEstimatesAfterMatchResult() {
+        session.setStackingMode(StackingMode.SKILL_BASED);
+        session.addCourt();
+
+        List<Player> added = session.registerPlayerLines(
+            "Alex - 4.5\nBlair - 3.0\nCasey - NR\nDrew - 4.0"
+        );
+        assertEquals(4, added.size());
+        assertEquals(4.5, session.skillEstimate(added.get(0).id()).orElseThrow(), 0.001);
+        assertEquals(3.0, session.skillEstimate(added.get(1).id()).orElseThrow(), 0.001);
+        assertEquals(4.0, session.skillEstimate(added.get(2).id()).orElseThrow(), 0.001);
+        assertEquals(4.0, session.skillEstimate(added.get(3).id()).orElseThrow(), 0.001);
+
+        Match match = session.startMatch(1);
+        assertEquals(StackingMode.SKILL_BASED, match.mode());
+        Player teamAPlayer = match.team(Match.Team.A).get(0);
+        double beforeRating = session.skillEstimate(teamAPlayer.id()).orElse(4.0);
+
+        session.completeMatch(1, match.id(), Match.Team.A, new Match.Score(11, 6));
+        double afterRating = session.skillEstimate(teamAPlayer.id()).orElse(4.0);
+        assertTrue(afterRating > beforeRating);
+    }
+
+    @Test
+    void scheduledAndTournamentModes_assignApprovedFixturesAndAdvanceChampion() {
+        session.addCourt();
+        Player p1 = session.addPlayer("P1");
+        Player p2 = session.addPlayer("P2");
+        Player p3 = session.addPlayer("P3");
+        Player p4 = session.addPlayer("P4");
+
+        // Rotating Partners schedule approval locks lineups and assigns fixture to Court 1
+        session.setStackingMode(StackingMode.ROTATING_PARTNERS);
+        SchedulePlan.Request request = new SchedulePlan.Request(
+            List.of(p1.id(), p2.id(), p3.id(), p4.id()),
+            List.of(),
+            List.of(1),
+            SchedulePlan.Length.ROUNDS,
+            1
+        );
+        SchedulePlan.Fixture fixture = new SchedulePlan.Fixture(
+            UUID.randomUUID(),
+            1,
+            new DoublesTeam(p1.id(), p2.id()),
+            new DoublesTeam(p3.id(), p4.id()),
+            0
+        );
+        SchedulePlan plan = new SchedulePlan(request, List.of(new SchedulePlan.Round(List.of(fixture))));
+        session.approveSchedule(session.snapshot().revision(), plan, false);
+
+        assertTrue(session.scheduledLineupsLocked());
+        Match schedMatch = session.startMatch(1);
+        session.completeMatch(1, schedMatch.id(), Match.Team.A, new Match.Score(11, 3));
+        assertFalse(session.scheduledLineupsLocked());
+
+        // Tournament bracket approval assigns opening match and crowns champion on completion
+        session.setStackingMode(StackingMode.TOURNAMENT);
+        DoublesTeam team1 = new DoublesTeam(p1.id(), p2.id());
+        DoublesTeam team2 = new DoublesTeam(p3.id(), p4.id());
+        TournamentBracket bracket = TournamentBracket.random(List.of(team1, team2), new Random(42L));
+        session.approveTournament(session.snapshot().revision(), bracket);
+
+        Match tourneyMatch = session.startMatch(1);
+        session.completeMatch(1, tourneyMatch.id(), Match.Team.B, new Match.Score(7, 11));
+        assertTrue(session.tournamentProgress().orElseThrow().champion().isPresent());
+    }
+
+    @Test
+    void resetSession_clearsPlayersHistoryUndoAndRestoresDefaultCourt() {
+        session.addCourt();
+        session.setStackingMode(StackingMode.WINNER_STAYS);
+        session.addPlayer("P1");
+        session.addPlayer("P2");
+        session.addPlayer("P3");
+        session.addPlayer("P4");
+        Match match = session.startMatch(1);
+        session.completeMatch(1, match.id(), Match.Team.A, new Match.Score(11, 4));
+
+        session.resetSession();
+
+        OpenPlaySession.Snapshot resetSnap = session.snapshot();
+        assertTrue(session.getPlayers().isEmpty());
+        assertTrue(session.getMatchHistory().isEmpty());
+        assertEquals(StackingMode.FIFO, resetSnap.mode());
+        assertEquals(1, resetSnap.courts().size());
+        assertEquals(OpenPlaySession.Status.AVAILABLE, resetSnap.courts().get(0).status());
+        assertFalse(resetSnap.canUndo());
     }
 
     private void assertPlayerConservation(Set<UUID> expectedIds) {

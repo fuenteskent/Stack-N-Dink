@@ -25,7 +25,7 @@ This Test Plan defines the quality assurance strategy, verified environment base
   - Application startup (`mvn clean javafx:run`), `app.css` styling, native drag-and-drop with edge scrolling, waiting-paddle options menu, Viewing Mode, Schedule/Tournament dialogs, and the nonmodal Match History window.
 
 ### Out of Scope / Upcoming Modes
-- Remaining scheduling mode marked `(Coming Soon)` in `StackingMode`: `Skill-Based Matchmaking`.
+- All seven scheduling modes in `StackingMode` are now implemented and live/scheduled.
 - Persistent local storage across application restarts.
 - Offline audio announcements.
 
@@ -84,14 +84,17 @@ This Test Plan defines the quality assurance strategy, verified environment base
 | `TC-018` | `removeCourt_rejectsOccupiedAndPlayingCourtsAndPreservesMonotonicNumbersAfterUndo` | Guard / Boundary | Returns `false` when removing `READY` or `PLAYING` courts; restores empty court on `undo()` while keeping monotonic numbering. | Automated (Passing) |
 | `TC-019` | `matchLifecycle_validatesReadyStateTeamsScoresAndDuplicateCompletion` | Normal / Invalid | Blocks starting non-ready courts; verifies Team A (`0..1`) vs Team B (`2..3`); rejects null winner, negative/tied/contradictory scores, and duplicate completion. | Automated (Passing) |
 | `TC-020` | `matchCompletionAndCancellation_returnPlayersInSlotOrderAndPreserveHistorySnapshots` | Normal / Integrity | `cancelMatch` returns court to `READY` without history; `completeMatch` supports scoreless finish, returns players in slot order, and preserves historical names after later rename. | Automated (Passing) |
-| `TC-021` | `stackingMode_validatesLiveScheduledAndComingSoonModesAndRecordsModeAtMatchStart` | Normal / Guard | Verifies live modes (`FIFO`, `WIN_WIN_LOSE_LOSE`, `WINNER_STAYS`) start immediately; scheduled modes (`ROTATING_PARTNERS`, `ROUND_ROBIN`, `TOURNAMENT`) omit `(Coming Soon)` and require an approved fixture; `SKILL_BASED` remains `(Coming Soon)`. | Automated (Passing) |
+| `TC-021` | `stackingMode_validatesLiveScheduledAndComingSoonModesAndRecordsModeAtMatchStart` | Normal / Guard | Verifies live modes (`FIFO`, `WIN_WIN_LOSE_LOSE`, `WINNER_STAYS`) start immediately; scheduled modes (`ROTATING_PARTNERS`, `ROUND_ROBIN`, `TOURNAMENT`) omit `(Coming Soon)` and require an approved fixture; all 7 modes are available without `(Coming Soon)`. | Automated (Passing) |
 | `TC-022` | `undo_revertsAtomicTransactionsEnforcesLimitAndInvalidatesStaleRevisions` | Boundary / State | Undoes compound add+autofill and finish+return+autofill as single transactions, caps history at 32 frames, and increments revision. | Automated (Passing) |
 | `TC-023` | `simulation_twentyFourGamesAcrossThreeCourtsConservesUniquePlayers` | Simulation / Stress | Executes 24 multi-court games rotating across all 3 live modes (`FIFO`, `WINNER_STAYS`, `WIN_WIN_LOSE_LOSE`) and verifies exact conservation of all 14 unique player `UUID`s across courts, queue, and pending buffer. | Automated (Passing) |
-| `TC-024` | `fifoMode_returnsAllFourPlayersToQueueTailInSlotOrder` | Algorithm (`FIFO`) | Returns all 4 completed-match players to the waiting queue tail in slot order and seats the next 4 from the queue head. | Automated (Passing) |
+| `TC-024` | `fifoMode_returnsAllFourPlayersToQueueTailInSlotOrder` | Algorithm (`FIFO`) | Preserves incumbent waiter priority in slots 0-1 and returns all 4 completed-match players to the session via randomized queue tail return. | Automated (Passing) |
 | `TC-025` | `winnerStaysMode_keepsWinnersUntilWinLimitReached` | Algorithm (`Winner Stays`) | Retains winning pair on court while rotating losers out until the configured `winnerStaysLimit` is reached, then rotates all 4 players off. | Automated (Passing) |
 | `TC-026` | `wwllMode_holdsPendingGroupsAndRespectsFixedPartners` | Algorithm (`WWLL`) | Buffers first result for $N \bmod 4 = 0$, merges winners and losers after the second result, and pairs fixed partners on the same team. | Automated (Passing) |
 | `TC-027` | `wwllMode_nMod4EqualsTwoAndOddRoster_routeImmediatelyWithoutPendingBuffer` | Algorithm (`WWLL`) | Verifies $N \bmod 4 = 2$ (6 players) and odd $N$ (5 players) route returning players immediately without holding a pending buffer. | Automated (Passing) |
 | `TC-028` | `completeMatch_rollsBackStateAndHistoryWhenWwllRandomDrawThrows` | Regression (`M3-01`) | Injects an exception during WWLL odd-$N$ random tie-break draw and verifies full rollback of snapshot, history, pending buffer, and games-played counters. | Automated (Passing) |
+| `TC-029` | `skillBasedMode_parsesRatingsAndUpdatesEstimatesAfterMatchResult` | Algorithm (`Skill-Based`) | Parses `Name - Rating` and `NR` lines via `registerPlayerLines`, initializes `NR` to session median, and updates ratings after `completeMatch`. | Automated (Passing) |
+| `TC-030` | `scheduledAndTournamentModes_assignApprovedFixturesAndAdvanceChampion` | Scheduled / Tournament | Approves a `Rotating Partners` schedule and a `Tournament` bracket, locks lineups, and crowns the champion on completion. | Automated (Passing) |
+| `TC-031` | `resetSession_clearsPlayersHistoryUndoAndRestoresDefaultCourt` | Session Reset | Resets players, match history, undo stack, and mode back to `FIFO` with Court 1 `AVAILABLE`. | Automated (Passing) |
 
 ---
 
