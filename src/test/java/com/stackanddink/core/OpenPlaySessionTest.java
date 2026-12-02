@@ -9,8 +9,11 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Random;
 import java.util.Set;
 import java.util.UUID;
+import java.util.random.RandomGenerator;
+import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -478,7 +481,7 @@ class OpenPlaySessionTest {
         assertEquals(3, session.addCourt().number());
     }
 
-    // --- Milestone 1 & Live Algorithms: Match Lifecycle, Modes & History (TC-019 to TC-021) ---
+    // --- Milestone 1, Live & Scheduled Modes: Match Lifecycle & History (TC-019 to TC-021) ---
 
     @Test
     void matchLifecycle_validatesReadyStateTeamsScoresAndDuplicateCompletion() {
@@ -570,7 +573,7 @@ class OpenPlaySessionTest {
     }
 
     @Test
-    void stackingMode_validatesLiveVsComingSoonModesAndRecordsModeAtMatchStart() {
+    void stackingMode_validatesLiveScheduledAndComingSoonModesAndRecordsModeAtMatchStart() {
         session.addCourt();
         session.addPlayer("P1");
         session.addPlayer("P2");
@@ -581,6 +584,7 @@ class OpenPlaySessionTest {
 
         for (StackingMode mode : StackingMode.values()) {
             if (mode.isLive()) {
+                assertTrue(mode.isAvailable());
                 assertFalse(mode.toString().endsWith(" (Coming Soon)"));
                 session.setStackingMode(mode);
                 Match match = session.startMatch(1);
@@ -591,7 +595,17 @@ class OpenPlaySessionTest {
                 session.setStackingMode(otherLive);
                 assertEquals(mode, session.snapshot().courts().get(0).activeMatch().orElseThrow().mode());
                 session.cancelMatch(1, match.id());
+            } else if (mode.isScheduled()) {
+                assertTrue(mode.isAvailable());
+                assertFalse(mode.toString().endsWith(" (Coming Soon)"));
+                session.setStackingMode(mode);
+                assertEquals(mode, session.snapshot().mode());
+
+                // Scheduled modes require an approved fixture/bracket before starting a court
+                assertThrows(IllegalArgumentException.class, () -> session.startMatch(1));
+                session.setStackingMode(StackingMode.FIFO);
             } else {
+                assertFalse(mode.isAvailable());
                 assertTrue(mode.toString().endsWith(" (Coming Soon)"));
                 assertThrows(IllegalArgumentException.class, () -> session.setStackingMode(mode));
             }
@@ -680,7 +694,7 @@ class OpenPlaySessionTest {
         assertTrue(session.getMatchHistory().size() >= 24);
     }
 
-    // --- Live Stacking Algorithms (TC-024 to TC-026) ---
+    // --- Live Stacking Algorithms & Regression Tests (TC-024 to TC-028) ---
 
     @Test
     void fifoMode_returnsAllFourPlayersToQueueTailInSlotOrder() {
@@ -770,14 +784,14 @@ class OpenPlaySessionTest {
         assertEquals(OpenPlaySession.Status.READY, session.snapshot().courts().get(1).status());
 
         Set<UUID> court2Ids = session.snapshot().courts().get(1).slots().stream()
-            .map(slot -> slot.orElseThrow().id()).collect(java.util.stream.Collectors.toSet());
+            .map(slot -> slot.orElseThrow().id()).collect(Collectors.toSet());
         assertEquals(
             Set.of(m1Winners.get(0).id(), m1Winners.get(1).id(), m2Winners.get(0).id(), m2Winners.get(1).id()),
             court2Ids
         );
 
         Set<UUID> court1Ids = session.snapshot().courts().get(0).slots().stream()
-            .map(slot -> slot.orElseThrow().id()).collect(java.util.stream.Collectors.toSet());
+            .map(slot -> slot.orElseThrow().id()).collect(Collectors.toSet());
         assertEquals(
             Set.of(m1Losers.get(0).id(), m1Losers.get(1).id(), m2Losers.get(0).id(), m2Losers.get(1).id()),
             court1Ids
@@ -798,6 +812,76 @@ class OpenPlaySessionTest {
         List<Player> teamA = fixedMatch.team(Match.Team.A);
         boolean pairedTogether = (teamA.contains(a) && teamA.contains(b)) || (!teamA.contains(a) && !teamA.contains(b));
         assertTrue(pairedTogether);
+    }
+
+    @Test
+    void wwllMode_nMod4EqualsTwoAndOddRoster_routeImmediatelyWithoutPendingBuffer() {
+        // N % 4 == 2 (6 players): winners and losers return immediately without pending hold
+        OpenPlaySession sixPlayerSession = new OpenPlaySession(new Random(42L));
+        sixPlayerSession.setStackingMode(StackingMode.WIN_WIN_LOSE_LOSE);
+        sixPlayerSession.addCourt();
+        for (int i = 1; i <= 6; i++) {
+            sixPlayerSession.addPlayer("S" + i);
+        }
+
+        Match m6 = sixPlayerSession.startMatch(1);
+        sixPlayerSession.completeMatch(1, m6.id(), Match.Team.A, new Match.Score(11, 5));
+        assertTrue(sixPlayerSession.getPendingPlayers().isEmpty());
+        assertEquals(OpenPlaySession.Status.READY, sixPlayerSession.snapshot().courts().get(0).status());
+        assertEquals(2, sixPlayerSession.snapshot().waiting().size());
+
+        // Odd N (5 players): routes immediately via games-played comparison without pending hold
+        OpenPlaySession fivePlayerSession = new OpenPlaySession(new Random(42L));
+        fivePlayerSession.setStackingMode(StackingMode.WIN_WIN_LOSE_LOSE);
+        fivePlayerSession.addCourt();
+        for (int i = 1; i <= 5; i++) {
+            fivePlayerSession.addPlayer("O" + i);
+        }
+
+        Match m5 = fivePlayerSession.startMatch(1);
+        fivePlayerSession.completeMatch(1, m5.id(), Match.Team.B, new Match.Score(6, 11));
+        assertTrue(fivePlayerSession.getPendingPlayers().isEmpty());
+        assertEquals(OpenPlaySession.Status.READY, fivePlayerSession.snapshot().courts().get(0).status());
+        assertEquals(1, fivePlayerSession.snapshot().waiting().size());
+    }
+
+    @Test
+    void completeMatch_rollsBackStateAndHistoryWhenWwllRandomDrawThrows() {
+        RandomGenerator failingRandom = new RandomGenerator() {
+            private final Random delegate = new Random(42L);
+
+            @Override
+            public long nextLong() {
+                return delegate.nextLong();
+            }
+
+            @Override
+            public double nextDouble() {
+                throw new IllegalStateException("Scripted random draw failure");
+            }
+        };
+
+        OpenPlaySession wwllSession = new OpenPlaySession(failingRandom);
+        wwllSession.setStackingMode(StackingMode.WIN_WIN_LOSE_LOSE);
+        wwllSession.addCourt();
+        for (int i = 1; i <= 5; i++) {
+            wwllSession.addPlayer("R" + i);
+        }
+
+        Match match = wwllSession.startMatch(1);
+        OpenPlaySession.Snapshot beforeFailure = wwllSession.snapshot();
+
+        IllegalStateException ex = assertThrows(
+            IllegalStateException.class,
+            () -> wwllSession.completeMatch(1, match.id(), Match.Team.A, new Match.Score(11, 7))
+        );
+        assertEquals("Scripted random draw failure", ex.getMessage());
+        assertEquals(beforeFailure, wwllSession.snapshot());
+        assertTrue(wwllSession.getMatchHistory().isEmpty());
+        assertTrue(wwllSession.getPendingPlayers().isEmpty());
+        for (Player player : wwllSession.getPlayers()) {
+            assertEquals(0, wwllSession.getGamesPlayed(player.id()));
+        }
     }
 
     private void assertPlayerConservation(Set<UUID> expectedIds) {

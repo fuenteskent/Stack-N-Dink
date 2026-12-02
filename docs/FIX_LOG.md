@@ -27,7 +27,20 @@ This document records verified fixes for logged defects, QA verification status 
 
 ---
 
-## 3. Historical Record Verification Baseline (`HIST-001` – `HIST-007`)
+## 3. Live & Scheduled Algorithm Incident Verification (`M2-01` - `M8-01`)
+
+| Related ID | Description of Resolution / Current State | Files / Environment Affected | Responsible Role | Commit / PR Reference | Tests Performed | Verification Result | Remaining Limitations |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `M2-01`, `M4-01` | Standard Windows QA workstation uses populated user `.m2` cache and Maven `3.9.9`; full clean lifecycle builds cleanly. | Local `.m2` repository, `pom.xml` | Core / QA | `dd0dbb1`, `1280e79` (PR `#5`) | `mvn clean test` (28 unit tests) | Verified (`BUILD SUCCESS`) | Fresh offline machines still require initial cache population. |
+| `M2-02` | `StackingMode` distinguishes live, scheduled, and `(Coming Soon)` modes; `OpenPlaySessionTest` (`TC-021`) verifies all three categories. | `StackingMode.java`, `OpenPlaySessionTest.java` | Core / QA | `1280e79`, `b31ac42` (PR `#5`, `#7`) | `mvn clean test` (`TC-021`) | Verified (`BUILD SUCCESS`) | None |
+| `M3-01` | `OpenPlaySession.changeAndGet` restores session state, match history, and court numbering when `WwllScheduling.route` throws during tie-break draw. | `OpenPlaySession.java`, `OpenPlaySessionTest.java` | Core / QA | `dd0dbb1`, `1280e79` (PR `#5`) | `OpenPlaySessionTest` (`TC-028`) | Verified (`BUILD SUCCESS`) | None |
+| `M5-01`, `M5-02` | Qualified `this.stage` in `StackAndDinkApp.java` and isolated per-attempt bit sets in `ScheduleSearch.java`. | `StackAndDinkApp.java`, `ScheduleSearch.java` | Core / UI | `b31ac42` (PR `#7`) | `mvn clean test`, `ScheduledAlgorithmsSmoke.java` | Verified (`BUILD SUCCESS`) | Dedicated JUnit tests for `SchedulePlan` approval remain queued. |
+| `M7-01` | `ScheduleSearch` reports infeasibility proofs for over-constrained one-court setups and schedules valid two-court Round Robin plans. | `ScheduleSearch.java`, `ScheduleRules.java` | Core | `b31ac42` (PR `#7`) | `mvn clean test`, `ScheduledAlgorithmsSmoke.java` | Verified (`BUILD SUCCESS`) | None |
+| `M8-01` | `TournamentBracket` and `TournamentDialog` verified via synthetic JavaFX smoke; physical desktop input check queued on QA checklist. | `TournamentBracket.java`, `TournamentDialog.java` | Core / UI / QA | `b31ac42` (PR `#7`) | `mvn clean test` (`TC-021`) | Core guard verified; physical GUI input pending | Physical desktop input verification pending on Windows 11. |
+
+---
+
+## 4. Historical Record Verification Baseline (`HIST-001` – `HIST-007`)
 
 > **Verification Note:** Original fix commits for `HIST-001` through `HIST-007` were not preserved in repository history. The table below records what has been **verified** in the current `chore/testing-documentation` workspace (`d0a8c19`).
 

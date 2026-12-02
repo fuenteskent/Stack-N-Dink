@@ -4,7 +4,7 @@
 
 This Test Plan defines the quality assurance strategy, verified environment baseline, automated unit test suite, and manual GUI regression checklist for **Stack-N-Dink**, an offline-first JavaFX desktop application for managing pickleball open-play sessions.
 
-### In Scope (Current `main` Implementation — Milestone 1 + Live Stacking Algorithms)
+### In Scope (Current `main` Implementation — Milestone 1, Live Algorithms & Scheduled Modes)
 - **Session, Roster & Court Identity (`com.stackanddink.core.OpenPlaySession`):**
   - Unique session ID generation (`getSessionId()`), startup initialization (`withInitialCourt()`), and immutable `Snapshot` / `CourtView` records.
   - Player registration (`addPlayer(String)`, `addPlayers(List<String>)`), whitespace trimming, duplicate-name distinct `UUID` assignment, and empty/`null` name rejection.
@@ -15,16 +15,17 @@ This Test Plan defines the quality assurance strategy, verified environment base
   - Front, middle, and tail queue insertions (`insertIntoQueue`), swaps across queue and court slots (`movePlayer`), and rejection of stale revisions, mismatched source `UUID`s, invalid indices, and edits to `PLAYING` courts.
 - **Waiting Player Options:**
   - Waiting-queue-only rename (`renameWaitingPlayer`) and removal (`removeWaitingPlayer`) with `UUID` and position restoration on `undo()`.
-- **Match Lifecycle, Live Stacking Modes & History (`Match`, `StackingMode`, `WwllScheduling`):**
+- **Match Lifecycle, Live Algorithms & Scheduled Modes (`Match`, `StackingMode`, `WwllScheduling`, `SchedulePlan`, `ScheduleSearch`, `TournamentBracket`):**
   - Match start (`startMatch`), winner/score validation (`completeMatch`), duplicate completion rejection, match cancellation (`cancelMatch`), and immutable `Match.Result` history snapshots.
-  - Live scheduling modes (`FIFO`, `Win-Win-Lose-Lose` with pending buffers and fixed partner pairs, and `Winner Stays` with configurable win limits) vs. `(Coming Soon)` mode guards (`Rotating Partners`, `Skill-Based Matchmaking`, `Round Robin`, `Tournament`).
+  - Live modes (`FIFO`, `Win-Win-Lose-Lose` with pending buffers, $N \bmod 4$ routing, fixed partner pairs, and atomic rollback on failure, and `Winner Stays` with configurable win limits).
+  - Scheduled modes (`Rotating Partners`, `Fixed Partners / Round Robin`, and `Tournament`) requiring approved fixtures/brackets before starting a court, vs. `(Coming Soon)` mode guard (`Skill-Based Matchmaking`).
 - **Bounded Atomic Undo:**
   - Single-transaction undo (`undo()`) across compound operations up to the 32-action limit.
 - **Desktop UI Verification (`com.stackanddink.desktop`):**
-  - Application startup (`mvn clean javafx:run`), `app.css` styling, native drag-and-drop with edge scrolling, waiting-paddle options menu, Viewing Mode, and the nonmodal Match History window.
+  - Application startup (`mvn clean javafx:run`), `app.css` styling, native drag-and-drop with edge scrolling, waiting-paddle options menu, Viewing Mode, Schedule/Tournament dialogs, and the nonmodal Match History window.
 
 ### Out of Scope / Upcoming Modes
-- Remaining scheduling modes marked `(Coming Soon)` in `StackingMode`: `Rotating Partners`, `Skill-Based Matchmaking`, `Round Robin`, and `Tournament`.
+- Remaining scheduling mode marked `(Coming Soon)` in `StackingMode`: `Skill-Based Matchmaking`.
 - Persistent local storage across application restarts.
 - Offline audio announcements.
 
@@ -47,11 +48,11 @@ This Test Plan defines the quality assurance strategy, verified environment base
 ## 3. Testing Levels & Execution Commands
 
 1. **Automated Unit & Simulation Testing (`src/test/java/com/stackanddink/core/`):**
-   - Verifies core session, autofill, movement, match lifecycle, live stacking algorithms, and undo invariants without launching JavaFX.
+   - Verifies core session, autofill, movement, match lifecycle, live/scheduled mode guards, WWLL routing/rollback, and undo invariants without launching JavaFX.
    - Command: `mvn clean test`
 2. **Standalone Development Smoke Checks (`scripts/`):**
-   - Runs developer scenario scripts (`Milestone1Smoke.java`, `LiveAlgorithmsSmoke.java`, `WwllPairingSmoke.java`) against compiled classes.
-   - Command: `java --class-path target/classes scripts/LiveAlgorithmsSmoke.java`
+   - Runs developer scenario scripts (`Milestone1Smoke.java`, `LiveAlgorithmsSmoke.java`, `WwllPairingSmoke.java`, `ScheduledAlgorithmsSmoke.java`) against compiled classes.
+   - Command: `java --class-path target/classes scripts/ScheduledAlgorithmsSmoke.java`
 3. **Regression Testing:**
    - Executes `mvn clean test` automatically via GitHub Actions on every push and pull request targeting `main`, paired with manual UI smoke/regression checks before integration.
 4. **Manual Desktop UI Verification:**
@@ -83,20 +84,22 @@ This Test Plan defines the quality assurance strategy, verified environment base
 | `TC-018` | `removeCourt_rejectsOccupiedAndPlayingCourtsAndPreservesMonotonicNumbersAfterUndo` | Guard / Boundary | Returns `false` when removing `READY` or `PLAYING` courts; restores empty court on `undo()` while keeping monotonic numbering. | Automated (Passing) |
 | `TC-019` | `matchLifecycle_validatesReadyStateTeamsScoresAndDuplicateCompletion` | Normal / Invalid | Blocks starting non-ready courts; verifies Team A (`0..1`) vs Team B (`2..3`); rejects null winner, negative/tied/contradictory scores, and duplicate completion. | Automated (Passing) |
 | `TC-020` | `matchCompletionAndCancellation_returnPlayersInSlotOrderAndPreserveHistorySnapshots` | Normal / Integrity | `cancelMatch` returns court to `READY` without history; `completeMatch` supports scoreless finish, returns players in slot order, and preserves historical names after later rename. | Automated (Passing) |
-| `TC-021` | `stackingMode_validatesLiveVsComingSoonModesAndRecordsModeAtMatchStart` | Normal / Guard | Verifies live modes (`FIFO`, `WIN_WIN_LOSE_LOSE`, `WINNER_STAYS`) omit `(Coming Soon)` and record on match start; rejects unimplemented `(Coming Soon)` modes. | Automated (Passing) |
+| `TC-021` | `stackingMode_validatesLiveScheduledAndComingSoonModesAndRecordsModeAtMatchStart` | Normal / Guard | Verifies live modes (`FIFO`, `WIN_WIN_LOSE_LOSE`, `WINNER_STAYS`) start immediately; scheduled modes (`ROTATING_PARTNERS`, `ROUND_ROBIN`, `TOURNAMENT`) omit `(Coming Soon)` and require an approved fixture; `SKILL_BASED` remains `(Coming Soon)`. | Automated (Passing) |
 | `TC-022` | `undo_revertsAtomicTransactionsEnforcesLimitAndInvalidatesStaleRevisions` | Boundary / State | Undoes compound add+autofill and finish+return+autofill as single transactions, caps history at 32 frames, and increments revision. | Automated (Passing) |
 | `TC-023` | `simulation_twentyFourGamesAcrossThreeCourtsConservesUniquePlayers` | Simulation / Stress | Executes 24 multi-court games rotating across all 3 live modes (`FIFO`, `WINNER_STAYS`, `WIN_WIN_LOSE_LOSE`) and verifies exact conservation of all 14 unique player `UUID`s across courts, queue, and pending buffer. | Automated (Passing) |
 | `TC-024` | `fifoMode_returnsAllFourPlayersToQueueTailInSlotOrder` | Algorithm (`FIFO`) | Returns all 4 completed-match players to the waiting queue tail in slot order and seats the next 4 from the queue head. | Automated (Passing) |
 | `TC-025` | `winnerStaysMode_keepsWinnersUntilWinLimitReached` | Algorithm (`Winner Stays`) | Retains winning pair on court while rotating losers out until the configured `winnerStaysLimit` is reached, then rotates all 4 players off. | Automated (Passing) |
 | `TC-026` | `wwllMode_holdsPendingGroupsAndRespectsFixedPartners` | Algorithm (`WWLL`) | Buffers first result for $N \bmod 4 = 0$, merges winners and losers after the second result, and pairs fixed partners on the same team. | Automated (Passing) |
+| `TC-027` | `wwllMode_nMod4EqualsTwoAndOddRoster_routeImmediatelyWithoutPendingBuffer` | Algorithm (`WWLL`) | Verifies $N \bmod 4 = 2$ (6 players) and odd $N$ (5 players) route returning players immediately without holding a pending buffer. | Automated (Passing) |
+| `TC-028` | `completeMatch_rollsBackStateAndHistoryWhenWwllRandomDrawThrows` | Regression (`M3-01`) | Injects an exception during WWLL odd-$N$ random tie-break draw and verifies full rollback of snapshot, history, pending buffer, and games-played counters. | Automated (Passing) |
 
 ---
 
 ## 5. Remaining Manual Device QA & Upcoming Mode Test Targets
 
-- **Device & Touch QA (`docs/MILESTONE_1_HANDOFF.md` checklist):**
+- **Device & Touch QA (`docs/MILESTONE_1_HANDOFF.md` & `docs/development/M8_ERROR_LOG.md`):**
   - Long stationary edge-hold scrolling across multi-court and long-queue viewports.
   - Touch double-tap waiting-paddle options menu on a touch-capable Windows device.
-  - End-to-end native dialog checks for rename, confirmed removal, contradictory score rejection, Viewing Mode toggle during active games, and live Match History window refresh on `undo()`.
-- **Upcoming Stacking Modes:**
-  - Unit tests for `Rotating Partners`, `Skill-Based Matchmaking`, `Round Robin`, and `Tournament` once implemented and marked `isLive()`.
+  - Physical desktop interaction checks for `ScheduleDialog` (`Rotating Partners`, `Fixed Partners / Round Robin`) and `TournamentDialog` (`Tournament`).
+- **Scheduled Mode & Remaining Mode Unit Tests:**
+  - Dedicated JUnit 5 approval/dispatch tests for `SchedulePlan` (`Rotating Partners`, `Fixed Partners / Round Robin`) and `TournamentBracket` (`Tournament`), plus `Skill-Based Matchmaking` once implemented.

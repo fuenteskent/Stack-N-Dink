@@ -31,7 +31,24 @@ Full reproduction steps, root causes, and verification evidence are recorded in 
 
 ---
 
-## 3. Historical Troubleshooting Records (`HIST-001` – `HIST-007`)
+## 3. Live & Scheduled Algorithm Development Incidents (`M2-01` - `M8-01`)
+
+Full reproduction steps and root causes are recorded in [`docs/development/M2_ERROR_LOG.md`](development/M2_ERROR_LOG.md) through [`docs/development/M8_ERROR_LOG.md`](development/M8_ERROR_LOG.md).
+
+| Incident ID | Source Log | Category | Summary | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| `M2-01` | `M2_ERROR_LOG.md` | Build Environment | Restricted host cache paths blocked default `.m2` locks during offline Maven build; resolved via writable `-Dmaven.repo.local` cache. | Fixed by developer |
+| `M2-02` | `M2_ERROR_LOG.md` | Verification Script | Legacy `Milestone1Smoke.java` expected `FIFO` to remain labeled `(Coming Soon)` after M2 went live; superseded by `LiveAlgorithmsSmoke.java`. | Fixed by developer |
+| `M3-01` | `M3_ERROR_LOG.md` | Core Transaction Rollback | Failed random tie-break draw in 5-player WWLL `completeMatch` left court vacated before commit validation; resolved in `OpenPlaySession.changeAndGet` rollback and verified by `TC-028`. | Verified by QA (`TC-028`) |
+| `M4-01` | `M4_ERROR_LOG.md` | Build Environment | Offline `mvn clean verify` lacked `maven-jar-plugin:3.5.1` in copied cache; resolved by populating local Maven cache. | Fixed by developer |
+| `M5-01` | `M5_ERROR_LOG.md` | Java Compilation | Unqualified `stage` reference in button field initializer caused `illegal forward reference` in `StackAndDinkApp.java`; resolved by qualifying with `this.stage`. | Fixed by developer |
+| `M5-02` | `M5_ERROR_LOG.md` | Search State Isolation | Interrupted fairness search pass could mutate shared `ScheduleSearch.initialUsed` bit set; resolved by cloning bit sets per search attempt. | Fixed by developer |
+| `M7-01` | `M7_ERROR_LOG.md` | Scheduling Feasibility | Six fixed teams on one court for 10 matches with a two-round rest constraint is mathematically infeasible; generator returns infeasibility proof and test uses two courts. | Fixed by developer |
+| `M8-01` | `M8_ERROR_LOG.md` | GUI Automation Access | Automated Computer Use input timed out during window control approval; verified via synthetic JavaFX events, with physical input check queued for QA. | Pending physical QA |
+
+---
+
+## 4. Historical Troubleshooting Records (`HIST-001` – `HIST-007`)
 
 > **Documentation Notice:** The entries below (`HIST-001` through `HIST-007`) are retrospective troubleshooting records reconstructed from early development setup notes and screenshots. They represent historical setup or build incidents—**not** confirmed active application defects and **not** MantisBT ticket IDs. Where exact error messages, dates, or fix commits were not preserved, those fields are explicitly marked as **Unverified**.
 
