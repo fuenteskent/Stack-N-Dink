@@ -86,6 +86,9 @@ public class LiveAlgorithmsGuiSmoke {
         equal(1.0, queueScroll.getHvalue());
         queueScroll.setHvalue(0);
         dialog("Generate Schedule", pane -> {
+            containsLabel(pane, "Automatic Fairness Checkpoints");
+            check(pane.lookupAll(".text-area").stream().map(TextArea.class::cast).noneMatch(TextArea::isEditable),
+                "checkpoint input removed");
             var participants = list(pane, "Participating players").getSelectionModel();
             participants.clearSelection();
             participants.selectIndices(0, 1, 2, 3);
@@ -93,6 +96,9 @@ public class LiveAlgorithmsGuiSmoke {
             combo(pane, "Schedule length unit").getSelectionModel().select(SchedulePlan.Length.ROUNDS.ordinal());
             var requestedLength = (TextField) pane.lookupAll(".text-field").stream()
                 .filter(node -> "Requested schedule length".equals(node.getAccessibleText())).findFirst().orElseThrow();
+            requestedLength.setText("none");
+            click(pane, "Generate Schedule");
+            containsLabel(pane, "Enter a whole number for the schedule length.");
             requestedLength.setText("3");
             click(pane, "Generate Schedule");
             awaitEnabled(button(pane, "Find Shorter Plan"));
@@ -100,10 +106,14 @@ public class LiveAlgorithmsGuiSmoke {
             awaitEnabled(button(pane, "Approve and Start"));
             containsTextArea(pane, "2 matches in 2 rounds");
             participants.selectAll();
+            containsLabel(pane, "actual fixture count after generation");
             click(pane, "Generate Schedule");
+            containsLabel(pane, "Generating the schedule");
+            check(button(pane, "Approve and Start").isDisabled(), "approval waits for the worker");
             awaitEnabled(button(pane, "Approve and Start"));
             containsTextArea(pane, "4 matches in 2 rounds");
-            containsTextArea(pane, "Checkpoint round 2");
+            containsLabel(pane, "4 matches");
+            containsTextArea(pane, "Final match 4 · round 2 · target 2–2 · planned 2–2 · achieved");
             click(pane, "Approve and Start");
         }, () -> click(root, "Generate Schedule"));
         equal(4, paddles(root, 0).size());
@@ -116,10 +126,15 @@ public class LiveAlgorithmsGuiSmoke {
         containsLabel(root, "Round 1 · 1 match complete");
         dialog("Scheduled Fixtures", pane -> {
             containsTextArea(pane, "Team A won");
+            containsTextArea(pane, "Completed participation · 1 match · 0–1 games each · round in progress");
             click(pane, "Close");
         }, () -> click(root, "View Schedule"));
         scoredResult(court(root, 0), "End Game", false);
         containsLabel(root, "Round 2");
+        dialog("Scheduled Fixtures", pane -> {
+            containsTextArea(pane, "Completed participation · 2 matches · 1–1 games each · round boundary");
+            click(pane, "Close");
+        }, () -> click(root, "View Schedule"));
         click(root, "Exit Viewing Mode");
         click(root, "Undo");
         containsLabel(root, "Round 1");
@@ -137,10 +152,12 @@ public class LiveAlgorithmsGuiSmoke {
             click(pane, "Generate Schedule");
             containsLabel(pane, "explicitly exclude");
             ((CheckBox) pane.lookup(".check-box")).fire();
+            containsLabel(pane, "Match 2 · 1 game each");
             click(pane, "Generate Schedule");
             awaitEnabled(button(pane, "Approve and Start"));
             containsTextArea(pane, "cycle 1");
             containsTextArea(pane, "Team schedules");
+            containsTextArea(pane, "Final match 2 · round 2 · target 1–1 · planned 1–1 · achieved");
             click(pane, "Approve and Start");
         }, () -> click(root, "Generate Schedule"));
         finishScheduledUi(root, 2);

@@ -2,6 +2,7 @@ package com.stackanddink.desktop;
 
 import com.stackanddink.core.DoublesTeam;
 import com.stackanddink.core.OpenPlaySession;
+import com.stackanddink.core.ScheduleFairness;
 import com.stackanddink.core.SchedulePlan;
 import com.stackanddink.core.ScheduleRules;
 import com.stackanddink.core.ScheduleSearch;
@@ -9,7 +10,6 @@ import com.stackanddink.core.StackingMode;
 import com.stackanddink.core.model.Player;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -46,7 +46,7 @@ final class ScheduleDialog {
     private final ListView<Integer> courts = new ListView<>();
     private final ComboBox<SchedulePlan.Length> length = new ComboBox<>();
     private final TextField count = new TextField("2");
-    private final TextArea targets = new TextArea();
+    private final Label fairnessSummary = new Label();
     private final TextArea preview = output();
     private final Label status = new Label();
     private final Button generate = new Button("Generate Schedule");
@@ -92,9 +92,8 @@ final class ScheduleDialog {
         length.setAccessibleText("Schedule length unit");
         count.setAccessibleText("Requested schedule length");
         count.setPrefColumnCount(6);
-        targets.setPromptText("Example: 5 2 3");
-        targets.setPrefRowCount(2);
-        targets.setAccessibleText("Checkpoint targets");
+        fairnessSummary.setWrapText(true);
+        fairnessSummary.setAccessibleText("Automatic Fairness Checkpoints");
         List<UUID> previousRoster = replan ? session.scheduleProgress().orElseThrow().plan().request().roster()
             : roster.stream().map(Player::id).toList();
         for (int i = 0; i < players.getItems().size(); i++) {
@@ -114,7 +113,7 @@ final class ScheduleDialog {
         HBox.setHgrow(playerInput, Priority.ALWAYS);
         var courtInput = new VBox(4, new Label("Courts (Ctrl-click to select)"), courts);
         inputs = new VBox(6, new HBox(12, playerInput, courtInput), new HBox(8, length, count),
-            new Label("Optional checkpoints, one line each: round minimum maximum"), targets);
+            fairnessSummary);
         status.setWrapText(true);
         shorter.setDisable(true);
         generate.setOnAction(event -> generate(false));
@@ -141,7 +140,7 @@ final class ScheduleDialog {
             (javafx.collections.ListChangeListener<Integer>) change -> clearPreview());
         length.valueProperty().addListener((property, old, next) -> clearPreview());
         count.textProperty().addListener((property, old, next) -> clearPreview());
-        targets.textProperty().addListener((property, old, next) -> clearPreview());
+        updateFairnessSummary();
     }
 
     private void clearPreview() {
@@ -150,25 +149,48 @@ final class ScheduleDialog {
         status.setText("");
         shorter.setDisable(true);
         dialog.getDialogPane().lookupButton(approve).setDisable(true);
+        updateFairnessSummary();
     }
 
     private SchedulePlan.Request request() {
-        var checkpoints = new HashMap<Integer, SchedulePlan.Target>();
-        targets.getText().lines().filter(line -> !line.isBlank()).forEach(line -> {
-            var values = line.strip().split("\\s+");
-            if (values.length != 3) {
-                throw new IllegalArgumentException("Enter a round, minimum and maximum on each checkpoint line.");
-            }
-            if (checkpoints.putIfAbsent(Integer.parseInt(values[0]), new SchedulePlan.Target(
-                Integer.parseInt(values[1]), Integer.parseInt(values[2]))) != null) {
-                throw new IllegalArgumentException("Enter one target per checkpoint round.");
-            }
-        });
         var roster = teams == null
             ? players.getSelectionModel().getSelectedItems().stream().map(choice -> choice.player().id()).toList() : List.<UUID>of();
         return new SchedulePlan.Request(roster, teams == null ? List.of() : teams.selectedTeams(),
             courts.getSelectionModel().getSelectedItems(),
-            length.getValue(), Integer.parseInt(count.getText().strip()), checkpoints);
+            length.getValue(), Integer.parseInt(count.getText().strip()));
+    }
+
+    private void updateFairnessSummary() {
+        String heading = "Automatic Fairness Checkpoints\n";
+        try {
+            var requested = request();
+            if (requested.length() == SchedulePlan.Length.ROUNDS && proposal == null) {
+                fairnessSummary.setText(heading + "Checkpoints use the actual fixture count after generation.");
+                return;
+            }
+            int matches = proposal == null ? requested.count() : proposal.matches();
+            var fairness = new ScheduleFairness(requested, completed);
+            var text = new StringBuilder(heading).append(requested.entrants().size())
+                .append(requested.fixed() ? " teams" : " players").append(" · ").append(matches)
+                .append(completed.isEmpty() ? " matches" : " remaining matches");
+            int first = fairness.firstEqualityMatch();
+            if (first == 0 || first > matches) {
+                text.append("\nNo exact equality target within this length.");
+            } else {
+                int interval = fairness.equalityInterval();
+                for (long match = first; match <= matches && match < first + 4L * interval; match += interval) {
+                    int games = fairness.target((int) match).minimum();
+                    text.append("\nMatch ").append(fairness.playedMatches() + match).append(" · ")
+                        .append(games).append(games == 1 ? " game each" : " games each");
+                }
+                if (matches >= first + 4L * interval) {
+                    text.append("\nFurther checkpoints every ").append(interval).append(" matches.");
+                }
+            }
+            fairnessSummary.setText(text.toString());
+        } catch (IllegalArgumentException | ArithmeticException invalid) {
+            fairnessSummary.setText(heading + "Select participants, courts and a valid length to see targets.");
+        }
     }
 
     private void generate(boolean alternative) {
@@ -177,7 +199,7 @@ final class ScheduleDialog {
         try {
             requested = request();
         } catch (NumberFormatException error) {
-            status.setText("Enter whole numbers for the length and checkpoint fields.");
+            status.setText("Enter a whole number for the schedule length.");
             return;
         } catch (IllegalArgumentException error) {
             status.setText(error.getMessage());
@@ -192,15 +214,14 @@ final class ScheduleDialog {
                 if (!alternative) {
                     return ScheduleSearch.generate(requested, completed, limits);
                 }
-                int firstCheckpoint = requested.targets().keySet().stream().mapToInt(Integer::intValue).max().orElse(1);
                 boolean exhausted = false;
                 int count = requested.count();
-                var candidates = List.of(count - 1, count - 2, count - 3, count / 2, 3, firstCheckpoint)
-                    .stream().filter(next -> next >= firstCheckpoint && next < count).distinct()
+                var candidates = List.of(count - 1, count - 2, count - 3, count / 2, 3, 1)
+                    .stream().filter(next -> next >= 1 && next < count).distinct()
                     .sorted(Comparator.reverseOrder()).toList();
                 for (int next : candidates) {
                     var shorterRequest = new SchedulePlan.Request(requested.players(), requested.teams(), requested.courts(),
-                        requested.length(), next, requested.targets());
+                        requested.length(), next);
                     var attempt = ScheduleSearch.generate(shorterRequest, completed, limits);
                     if (attempt.status() == ScheduleSearch.Status.FOUND || isCancelled()) {
                         return attempt;
@@ -235,6 +256,7 @@ final class ScheduleDialog {
         if (result.plan() != null) {
             count.setText(Integer.toString(result.plan().request().count()));
             proposal = result.plan();
+            updateFairnessSummary();
             preview.setText(describe(session, proposal, completed, null));
             preview.positionCaret(0);
             dialog.getDialogPane().lookupButton(approve).setDisable(false);
@@ -271,26 +293,46 @@ final class ScheduleDialog {
         text.append(plan.request().fixed() ? "Unique matchups verified within each cycle\n" : "Unique partnerships verified\n");
         text.append("Maximum consecutive play/rest: ").append(report.maxPlay()).append('/').append(report.maxRest())
             .append('\n');
+        if (progress != null) {
+            var fairness = new ScheduleFairness(plan.request(), progress.played());
+            var round = progress.finished() ? new SchedulePlan.Round(List.of()) : plan.rounds().get(progress.currentRound());
+            long partial = round.fixtures().stream().filter(fixture -> progress.results().containsKey(fixture.id())).count();
+            var actual = fairness.completedParticipation(round, progress.results().keySet());
+            long matches = fairness.playedMatches() + partial;
+            text.append("Completed participation · ").append(matches).append(matches == 1 ? " match · " : " matches · ")
+                .append(actual.minimum()).append('–').append(actual.maximum()).append(" games each")
+                .append(partial > 0 ? " · round in progress\n" : " · round boundary\n");
+        }
+        appendFairness(text, report);
         for (int index = 0; index < prefix.size(); index++) {
             appendRound(text, index + 1, prefix.get(index).round(), prefix.get(index).request(), names, progress);
         }
         for (int index = 0; index < plan.rounds().size(); index++) {
             appendRound(text, prefix.size() + index + 1, plan.rounds().get(index), plan.request(), names, progress);
         }
-        for (var check : report.checkpoints()) {
-            text.append("\nCheckpoint round ").append(prefix.size() + check.round()).append(" (").append(check.matches())
-                .append(" matches in this plan) · ideal ").append(check.idealMinimum()).append('–').append(check.idealMaximum());
-            var target = plan.request().targets().get(check.round());
-            if (target != null) {
-                text.append(" · requested ").append(target.minimum()).append('–').append(target.maximum());
-            }
-            text.append(check.balanced() ? "\n" : " · deviation\n");
-            check.games().forEach((entrant, games) -> text.append(names(entrant, names)).append(": ").append(games).append('\n'));
-        }
         if (plan.request().fixed()) {
             appendTeamSchedules(text, plan, prefix, names, progress);
         }
         return text.toString();
+    }
+
+    private static void appendFairness(StringBuilder text, ScheduleRules.Report report) {
+        text.append("\nPlanned participation\n");
+        for (var check : report.checkpoints()) {
+            text.append(check == report.matches().getLast() ? "Final match " : "Match ").append(check.matches())
+                .append(" · round ").append(check.round()).append(" · target ")
+                .append(check.idealMinimum()).append('–').append(check.idealMaximum())
+                .append(" · planned ").append(check.actual().minimum()).append('–').append(check.actual().maximum())
+                .append(check.balanced() ? " · achieved\n" : " · missed\n");
+        }
+        int matchSpread = report.matches().stream().mapToInt(step -> step.actual().disparity()).max().orElse(0);
+        int roundSpread = report.roundEnds().stream().mapToInt(step -> step.actual().disparity()).max().orElse(0);
+        text.append("Largest planned difference · ").append(matchSpread).append(" by match · ")
+            .append(roundSpread).append(" at round boundaries\n");
+        if (report.worstSimultaneousDisparity() > 0) {
+            text.append("Temporary difference during simultaneous matches · up to ")
+                .append(report.worstSimultaneousDisparity()).append('\n');
+        }
     }
 
     private static void appendRound(StringBuilder text, int number, SchedulePlan.Round round, SchedulePlan.Request request,

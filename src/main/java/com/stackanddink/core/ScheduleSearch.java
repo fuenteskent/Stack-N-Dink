@@ -4,6 +4,7 @@ import com.stackanddink.core.SchedulePlan.Fixture;
 import com.stackanddink.core.SchedulePlan.PlayedRound;
 import com.stackanddink.core.SchedulePlan.Request;
 import com.stackanddink.core.SchedulePlan.Round;
+import com.stackanddink.core.ScheduleFairness.Score;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -59,10 +60,15 @@ public final class ScheduleSearch {
     private final BitSet initialUsed = new BitSet();
     private final int cycleSize;
     private final int initialCycle;
+    private final ScheduleFairness fairness;
+    private final int[] initialGames;
     private final List<List<Pairing>> path = new ArrayList<>();
+    private List<List<Pairing>> best;
+    private Score bestScore;
     private long nodes;
     private long attemptLimit;
-    private boolean balanced;
+    private boolean idealOnly;
+    private boolean improve;
     private Shape shape;
 
     private ScheduleSearch(Request request, List<PlayedRound> completed, Limits limits) {
@@ -74,6 +80,8 @@ public final class ScheduleSearch {
         perMatch = request.fixed() ? 2 : 4;
         courts = Math.min(request.courts().size(), participants / perMatch);
         initialStreaks = ScheduleRules.initialStreaks(request, completed);
+        fairness = new ScheduleFairness(request, completed);
+        initialGames = fairness.initialGames();
         cycleSize = participants * (participants - 1) / 2;
         if (request.fixed()) {
             var current = ScheduleRules.currentCycle(request, completed);
@@ -123,30 +131,47 @@ public final class ScheduleSearch {
         List<Shape> shapes = shapes();
         boolean unsearched = request.length() == SchedulePlan.Length.MATCHES && request.count() > MAX_ROUNDS;
         try {
-            // Try a balanced window first, then allow measured deviations from default ideals only.
             for (Shape candidate : shapes) {
                 shape = candidate;
-                balanced = true;
+                idealOnly = true;
+                improve = false;
                 if (attempt(12_000)) {
                     return found();
                 }
-                balanced = false;
-                long budget = shapes.size() == 1 ? limits.nodes() : Math.max(30_000, limits.nodes() / shapes.size());
+                idealOnly = false;
+                improve = best != null;
+                long budget = best == null && shapes.size() == 1 ? limits.nodes()
+                    : Math.max(30_000, limits.nodes() / shapes.size());
                 if (attempt(budget)) {
-                    return found();
+                    if (bestScore.ideal()) {
+                        return found();
+                    }
+                    improve = true;
+                    if (attempt(Math.max(40_000, limits.nodes() / shapes.size()))) {
+                        return found();
+                    }
                 }
                 unsearched |= nodes >= attemptLimit;
             }
         } catch (Stopped stop) {
+            if (stop.status == Status.EXHAUSTED && best != null) {
+                return found();
+            }
             return unfinished(stop.status);
         } catch (StackOverflowError exceededStack) {
+            if (best != null) {
+                return found();
+            }
             return new Result(Status.EXHAUSTED, null,
                 "The request exceeded the search depth. Feasibility is unknown. Try a shorter plan.", nodes);
         }
+        if (best != null) {
+            return found();
+        }
         return unsearched ? unfinished(Status.EXHAUSTED) : new Result(Status.INFEASIBLE, null,
             shapes.isEmpty()
-                ? "The requested length conflicts with court capacity, partner availability, streak limits or checkpoint bounds."
-                : "No arrangement satisfies the unique matchups or partnerships, two-round streak limits and checkpoint targets.",
+                ? "The requested length conflicts with court capacity, partner availability, streak limits or explicit targets."
+                : "No arrangement satisfies the unique matchups or partnerships, two-round streak limits and request constraints.",
             nodes);
     }
 
@@ -154,8 +179,8 @@ public final class ScheduleSearch {
         path.clear();
         attemptLimit = nodes + allowance;
         try {
-            return searchRound(0, shape.matches(), new int[participants], initialStreaks,
-                (BitSet) initialUsed.clone(), initialCycle);
+            return searchRound(0, shape.matches(), initialGames, initialStreaks,
+                (BitSet) initialUsed.clone(), initialCycle, Score.ZERO);
         } catch (Stopped stop) {
             if (stop.status == Status.EXHAUSTED && nodes >= attemptLimit && nodes < limits.nodes()
                 && System.nanoTime() - started < timeBudget) {
@@ -220,7 +245,7 @@ public final class ScheduleSearch {
 
     private Result found() {
         var rounds = new ArrayList<Round>();
-        for (List<Pairing> choices : path) {
+        for (List<Pairing> choices : best) {
             var fixtures = new ArrayList<Fixture>();
             if (request.fixed()) {
                 for (Pairing pair : choices) {
@@ -237,19 +262,24 @@ public final class ScheduleSearch {
         }
         var plan = new SchedulePlan(request, rounds);
         var report = ScheduleRules.validate(plan, completed);
-        boolean withinIdeal = report.checkpoints().stream().allMatch(ScheduleRules.Checkpoint::balanced);
-        return new Result(Status.FOUND, plan, withinIdeal ? "All checkpoints are within their ideal ranges."
-            : "The plan meets the hard constraints. Review the checkpoint deviations before approving.", nodes);
+        long missed = report.checkpoints().stream().filter(check -> check.exact() && !check.balanced()).count();
+        return new Result(Status.FOUND, plan, bestScore.ideal() ? "Every planned match meets its participation target."
+            : "Valid schedule. " + missed + " equality checkpoint(s) missed. Largest planned difference: "
+                + bestScore.largestDisparity() + ". Review participation before approving.", nodes);
     }
 
     private DoublesTeam rotatingTeam(Pairing pair) {
         return new DoublesTeam(request.players().get(pair.first()), request.players().get(pair.second()));
     }
 
-    private boolean searchRound(int round, int remaining, int[] games, int[] streaks, BitSet used, int cycle) {
+    private boolean searchRound(int round, int remaining, int[] games, int[] streaks, BitSet used, int cycle, Score score) {
         visit();
         if (round == shape.rounds()) {
-            return remaining == 0;
+            if (remaining == 0 && (bestScore == null || score.compareTo(bestScore) < 0)) {
+                bestScore = score;
+                best = List.copyOf(path);
+            }
+            return remaining == 0 && (!improve || score.ideal());
         }
         int laterRounds = shape.rounds() - round - 1;
         int min = Math.max(1, remaining - laterRounds * courts);
@@ -270,11 +300,11 @@ public final class ScheduleSearch {
             int first = preferred - distance;
             int second = preferred + distance;
             if (first >= min && first <= max && chooseEntrants(order, 0, first * perMatch,
-                new BitSet(), round, remaining - first, games, streaks, used, cycle)) {
+                new BitSet(), round, remaining - first, games, streaks, used, cycle, score)) {
                 return true;
             }
             if (distance != 0 && second <= max && chooseEntrants(order, 0, second * perMatch,
-                new BitSet(), round, remaining - second, games, streaks, used, cycle)) {
+                new BitSet(), round, remaining - second, games, streaks, used, cycle, score)) {
                 return true;
             }
         }
@@ -282,7 +312,7 @@ public final class ScheduleSearch {
     }
 
     private boolean chooseEntrants(Integer[] order, int index, int needed, BitSet playing, int round,
-                                   int remaining, int[] games, int[] streaks, BitSet used, int cycle) {
+                                   int remaining, int[] games, int[] streaks, BitSet used, int cycle, Score score) {
         visit();
         if (needed == 0) {
             if (index < order.length && streaks[order[index]] == -2) {
@@ -296,8 +326,12 @@ public final class ScheduleSearch {
                     afterGames[i]++;
                 }
             }
-            return checkpointsFit(round + 1, remaining, afterGames, afterStreaks)
-                && pairEntrants(playing, new ArrayList<>(), round, remaining, afterGames, afterStreaks, used, cycle);
+            int matches = shape.matches() - remaining;
+            if (!worthExploring(score.include(fairness.target(matches), fairness.measure(afterGames, matches)))) {
+                return false;
+            }
+            return countsFit(round + 1, remaining, afterGames, afterStreaks)
+                && pairEntrants(playing, new ArrayList<>(), round, remaining, games, afterStreaks, used, cycle, score);
         }
         if (order.length - index < needed || streaks[order[index]] == 2) {
             return false;
@@ -305,13 +339,13 @@ public final class ScheduleSearch {
         int entrant = order[index];
         playing.set(entrant);
         boolean success = chooseEntrants(order, index + 1, needed - 1, playing, round, remaining,
-            games, streaks, used, cycle);
+            games, streaks, used, cycle, score);
         playing.clear(entrant);
         return success || (streaks[entrant] != -2 && chooseEntrants(order, index + 1, needed, playing,
-            round, remaining, games, streaks, used, cycle));
+            round, remaining, games, streaks, used, cycle, score));
     }
 
-    private boolean checkpointsFit(int round, int remaining, int[] games, int[] streaks) {
+    private boolean countsFit(int round, int remaining, int[] games, int[] streaks) {
         for (var check : request.targets().entrySet()) {
             if (check.getKey() >= round && !withinReach(games, streaks, check.getKey() - round,
                 check.getValue().minimum(), check.getValue().maximum())) {
@@ -319,20 +353,6 @@ public final class ScheduleSearch {
             }
         }
         int left = shape.rounds() - round;
-        if (balanced) {
-            int finalAppearances = shape.matches() * perMatch;
-            if (!withinReach(games, streaks, left, finalAppearances / participants,
-                Math.ceilDiv(finalAppearances, participants))) {
-                return false;
-            }
-            if (round % 5 == 0 || request.targets().containsKey(round)) {
-                int appearances = (shape.matches() - remaining) * perMatch;
-                if (!withinReach(games, streaks, 0, appearances / participants,
-                    Math.ceilDiv(appearances, participants))) {
-                    return false;
-                }
-            }
-        }
         int min = 0;
         int max = 0;
         for (int streak : streaks) {
@@ -342,10 +362,11 @@ public final class ScheduleSearch {
         return remaining * perMatch >= min && remaining * perMatch <= max;
     }
 
-    private static boolean withinReach(int[] games, int[] streaks, int rounds, int min, int max) {
+    private boolean withinReach(int[] games, int[] streaks, int rounds, int min, int max) {
         for (int i = 0; i < games.length; i++) {
-            if (games[i] + maximumPlays(rounds, streaks[i]) < min
-                || games[i] + minimumPlays(rounds, streaks[i]) > max) {
+            int segmentGames = games[i] - initialGames[i];
+            if (segmentGames + maximumPlays(rounds, streaks[i]) < min
+                || segmentGames + minimumPlays(rounds, streaks[i]) > max) {
                 return false;
             }
         }
@@ -361,15 +382,10 @@ public final class ScheduleSearch {
     }
 
     private boolean pairEntrants(BitSet unmatched, List<Pairing> pairs, int round, int remaining,
-                                 int[] games, int[] streaks, BitSet used, int cycle) {
+                                 int[] games, int[] streaks, BitSet used, int cycle, Score score) {
         visit();
         if (unmatched.isEmpty()) {
-            path.add(List.copyOf(pairs));
-            if (searchRound(round + 1, remaining, games, streaks, used, cycle)) {
-                return true;
-            }
-            path.removeLast();
-            return false;
+            return evaluateRound(pairs, round, remaining, games, streaks, used, cycle, score);
         }
         // When a cycle can wrap inside this round, an edge among later entrants may have to go first.
         boolean canWrap = request.fixed() && cycleSize - used.cardinality() < unmatched.cardinality() / 2;
@@ -386,7 +402,7 @@ public final class ScheduleSearch {
                 used.set(edge);
                 boolean nextCycle = request.fixed() && used.cardinality() == cycleSize;
                 boolean success = pairEntrants(unmatched, pairs, round, remaining, games, streaks,
-                    nextCycle ? new BitSet() : used, nextCycle ? cycle + 1 : cycle);
+                    nextCycle ? new BitSet() : used, nextCycle ? cycle + 1 : cycle, score);
                 used.clear(edge);
                 pairs.removeLast();
                 unmatched.set(second);
@@ -401,6 +417,38 @@ public final class ScheduleSearch {
             }
         }
         return false;
+    }
+
+    private boolean evaluateRound(List<Pairing> pairs, int round, int remaining, int[] games, int[] streaks,
+                                  BitSet used, int cycle, Score score) {
+        var ordered = new ArrayList<>(pairs);
+        // Keep fixed-team cycle boundaries in order. Within a cycle, give the lowest counts the first fixtures.
+        ordered.sort(Comparator.comparingInt(Pairing::cycle)
+            .thenComparingInt(pair -> games[pair.first()] + games[pair.second()])
+            .thenComparingInt(pair -> Math.max(games[pair.first()], games[pair.second()])));
+        var after = games.clone();
+        int pairsPerMatch = request.fixed() ? 1 : 2;
+        int matches = shape.matches() - remaining - pairs.size() / pairsPerMatch;
+        for (int i = 0; i < ordered.size(); i++) {
+            Pairing pair = ordered.get(i);
+            after[pair.first()]++;
+            after[pair.second()]++;
+            if ((i + 1) % pairsPerMatch == 0) {
+                matches++;
+                score = score.include(fairness.target(matches), fairness.measure(after, matches));
+                if (!worthExploring(score)) {
+                    return false;
+                }
+            }
+        }
+        path.add(List.copyOf(ordered));
+        boolean success = searchRound(round + 1, remaining, after, streaks, used, cycle, score);
+        path.removeLast();
+        return success;
+    }
+
+    private boolean worthExploring(Score score) {
+        return (!idealOnly || score.ideal()) && (!improve || score.compareTo(bestScore) < 0);
     }
 
     private int edge(int first, int second) {
