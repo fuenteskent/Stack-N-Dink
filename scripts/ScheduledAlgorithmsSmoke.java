@@ -1,6 +1,7 @@
 import com.stackanddink.core.DoublesTeam;
 import com.stackanddink.core.Match;
 import com.stackanddink.core.OpenPlaySession;
+import com.stackanddink.core.ScheduleFairness;
 import com.stackanddink.core.SchedulePlan;
 import com.stackanddink.core.ScheduleRules;
 import com.stackanddink.core.ScheduleSearch;
@@ -9,6 +10,7 @@ import com.stackanddink.core.TournamentBracket;
 import com.stackanddink.core.model.Player;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -22,8 +24,149 @@ public class ScheduledAlgorithmsSmoke {
     public static void main(String[] args) {
         rotating();
         fixed();
+        automaticFairness();
         tournament();
         crossModes();
+    }
+
+    private static void automaticFairness() {
+        var rotating = List.of(
+            request(players(5), List.of(), 1, SchedulePlan.Length.ROUNDS, 2, Map.of()),
+            request(players(6), List.of(), 2, SchedulePlan.Length.ROUNDS, 5, Map.of()),
+            request(players(8), List.of(), 2, SchedulePlan.Length.ROUNDS, 5, Map.of()),
+            request(players(10), List.of(), 1, SchedulePlan.Length.MATCHES, 20, Map.of()),
+            request(players(12), List.of(), 2, SchedulePlan.Length.ROUNDS, 5, Map.of()),
+            request(players(17), List.of(), 3, SchedulePlan.Length.ROUNDS, 6, Map.of()),
+            request(players(20), List.of(), 3, SchedulePlan.Length.ROUNDS, 6, Map.of()));
+        var fixed = List.of(
+            request(List.of(), teams(players(6)), 1, SchedulePlan.Length.MATCHES, 3, Map.of()),
+            request(List.of(), teams(players(8)), 2, SchedulePlan.Length.MATCHES, 12, Map.of()),
+            request(List.of(), teams(players(10)), 2, SchedulePlan.Length.MATCHES, 10, Map.of()),
+            request(List.of(), teams(players(12)), 2, SchedulePlan.Length.MATCHES, 15, Map.of()),
+            request(List.of(), teams(players(14)), 3, SchedulePlan.Length.MATCHES, 21, Map.of()),
+            request(List.of(), teams(players(18)), 2, SchedulePlan.Length.MATCHES, 36, Map.of()),
+            request(List.of(), teams(players(20)), 3, SchedulePlan.Length.MATCHES, 15, Map.of()));
+        for (var request : java.util.stream.Stream.concat(rotating.stream(), fixed.stream()).toList()) {
+            long started = System.nanoTime();
+            var result = generate(request, List.of());
+            long elapsed = (System.nanoTime() - started) / 1_000_000;
+            check(result.status() == ScheduleSearch.Status.FOUND, request + " yielded " + result);
+            var plan = result.plan();
+            var report = independentFairness(plan);
+            check(report.matches().stream().allMatch(ScheduleRules.Checkpoint::balanced), "ideal at every planned match");
+            check(report.roundEnds().stream().allMatch(ScheduleRules.Checkpoint::balanced), "ideal at every round boundary");
+            var checkpoints = report.checkpoints().stream().filter(ScheduleRules.Checkpoint::exact)
+                .map(checkpoint -> checkpoint.matches() + "=" + checkpoint.actual().minimum()).toList();
+            if (!request.fixed() && request.entrants().size() == 10) {
+                equal(List.of("5=2", "10=4", "15=6", "20=8"), checkpoints);
+            }
+            if (request.fixed() && request.teams().size() == 9) {
+                equal(List.of("9=2", "18=4", "27=6", "36=8"), checkpoints);
+                check(plan.rounds().stream().flatMap(round -> round.fixtures().stream()).allMatch(f -> f.cycle() == 1),
+                    "complete first opponent cycle");
+            }
+            System.out.printf("%s %d entrants, %d courts, %d matches/%d rounds: exact %s, final %d–%d, "
+                    + "%d nodes, %d ms%n", request.fixed() ? "M7" : "M5", request.entrants().size(),
+                request.courts().size(), plan.matches(), plan.rounds().size(), checkpoints,
+                report.matches().getLast().actual().minimum(), report.matches().getLast().actual().maximum(),
+                result.nodes(), elapsed);
+        }
+        var impossible = request(players(5), List.of(), 1, SchedulePlan.Length.ROUNDS, 4, Map.of());
+        equal(ScheduleSearch.Status.INFEASIBLE, generate(impossible, List.of()).status());
+        reject(() -> new SchedulePlan.Request(players(5), List.of(), List.of(1), SchedulePlan.Length.MATCHES, 0));
+        reject(() -> new SchedulePlan.Request(players(5), List.of(), List.of(1, 1), SchedulePlan.Length.MATCHES, 3));
+        var limited = request(players(12), List.of(), 2, SchedulePlan.Length.MATCHES, 15, Map.of());
+        var fallback = ScheduleSearch.generate(limited, List.of(),
+            new ScheduleSearch.Limits(40_000, Duration.ofSeconds(4), () -> false));
+        equal(ScheduleSearch.Status.FOUND, fallback.status());
+        var measured = independentFairness(fallback.plan());
+        equal(15, fallback.plan().matches());
+        check(measured.checkpoints().stream().anyMatch(step -> step.exact() && !step.balanced()), "missed exact target reported");
+        check(fallback.detail().contains("missed"), "fallback explains fairness deviations");
+        System.out.println("PASS automatic targets, per-fixture distributions, round ends, all partial orders, and valid fallback");
+    }
+
+    private static ScheduleRules.Report independentFairness(SchedulePlan plan) {
+        var request = plan.request();
+        var report = ScheduleRules.validate(plan, List.of());
+        var entrants = request.entrants();
+        var targets = new ScheduleFairness(request, List.of());
+        int size = entrants.size();
+        int perMatch = request.fixed() ? 2 : 4;
+        int expectedInterval = IntStream.rangeClosed(1, size).filter(m -> m * perMatch % size == 0).findFirst().orElseThrow();
+        equal(expectedInterval, targets.equalityInterval());
+        equal(expectedInterval, targets.firstEqualityMatch());
+        equal(plan.matches(), report.matches().size());
+        equal(plan.rounds().size(), report.roundEnds().size());
+        var counts = new int[size];
+        var streaks = new int[size];
+        int matches = 0;
+        int alternate = 0;
+        var edges = new HashSet<Set<DoublesTeam>>();
+        int cycle = 1;
+        for (int round = 0; round < plan.rounds().size(); round++) {
+            var fixtures = plan.rounds().get(round).fixtures();
+            var changes = new ArrayList<List<Integer>>();
+            var courts = new HashSet<Integer>();
+            var playing = new HashSet<Integer>();
+            for (var fixture : fixtures) {
+                check(request.courts().contains(fixture.court()) && courts.add(fixture.court()), "court use");
+                var sides = List.of(fixture.top(), fixture.bottom());
+                if (request.fixed()) {
+                    equal(cycle, fixture.cycle());
+                    check(edges.add(Set.copyOf(sides)), "early repeated matchup");
+                    if (edges.size() == size * (size - 1) / 2) {
+                        edges.clear();
+                        cycle++;
+                    }
+                }
+                var participants = request.fixed() ? sides.stream().map(team -> entrants.indexOf(team.players())).toList()
+                    : fixture.players().stream().map(id -> entrants.indexOf(List.of(id))).toList();
+                participants.forEach(entrant -> check(entrant >= 0 && playing.add(entrant), "eligible unique entrant"));
+                changes.add(participants);
+            }
+            for (int mask = 1; mask < (1 << fixtures.size()) - 1; mask++) {
+                var partial = counts.clone();
+                for (int i = 0; i < changes.size(); i++) {
+                    if ((mask & (1 << i)) != 0) {
+                        changes.get(i).forEach(entrant -> partial[entrant]++);
+                    }
+                }
+                alternate = Math.max(alternate,
+                    Arrays.stream(partial).max().orElseThrow() - Arrays.stream(partial).min().orElseThrow());
+            }
+            for (var changed : changes) {
+                changed.forEach(entrant -> counts[entrant]++);
+                var step = report.matches().get(matches++);
+                equal(round + 1, step.round());
+                equal(matches, step.matches());
+                int min = matches * perMatch / size;
+                int max = Math.ceilDiv(matches * perMatch, size);
+                equal(min, step.idealMinimum());
+                equal(max, step.idealMaximum());
+                equal(List.of(min, max), List.of(targets.target(matches).minimum(), targets.target(matches).maximum()));
+                var actual = step.actual();
+                equal(Arrays.stream(counts).min().orElseThrow(), actual.minimum());
+                equal(Arrays.stream(counts).max().orElseThrow(), actual.maximum());
+                equal(Arrays.stream(counts).map(g -> Math.max(0, min - g) + Math.max(0, g - max)).sum(), actual.deviation());
+                for (int i = 0; i < counts.length; i++) {
+                    equal(counts[i], step.games().get(entrants.get(i)));
+                }
+                if (step.balanced() && min != max) {
+                    equal((long) (matches * perMatch % size), Arrays.stream(counts).filter(g -> g == max).count());
+                }
+            }
+            for (int i = 0; i < size; i++) {
+                streaks[i] = playing.contains(i) ? Math.max(0, streaks[i]) + 1 : Math.min(0, streaks[i]) - 1;
+                check(Math.abs(streaks[i]) <= 2, "independent play/rest streak");
+            }
+            equal(report.matches().get(matches - 1), report.roundEnds().get(round));
+        }
+        equal(alternate, report.worstSimultaneousDisparity());
+        if (!request.fixed()) {
+            independentRotatingCheck(plan, new HashSet<>());
+        }
+        return report;
     }
 
     private static void crossModes() {
@@ -227,6 +370,17 @@ public class ScheduledAlgorithmsSmoke {
         var revisedTeams = new ArrayList<>(stable.subList(0, 3));
         revisedTeams.add(new DoublesTeam(newcomers.getFirst().id(), newcomers.getLast().id()));
         var differentLength = found(request(List.of(), revisedTeams, 2, SchedulePlan.Length.MATCHES, 3, Map.of()), prefix);
+        var firstPlanned = differentLength.rounds().getFirst().fixtures().getFirst();
+        var fairness = ScheduleRules.validate(differentLength, prefix).matches().getFirst();
+        equal(prefix.getFirst().round().fixtures().size() + 1, fairness.matches());
+        for (var team : revisedTeams) {
+            long count = prefix.getFirst().round().fixtures().stream()
+                .filter(fixture -> fixture.top().equals(team) || fixture.bottom().equals(team)).count();
+            if (firstPlanned.top().equals(team) || firstPlanned.bottom().equals(team)) {
+                count++;
+            }
+            equal((int) count, fairness.games().get(team.players()));
+        }
         var completed = prefix.getFirst().round().fixtures().stream()
             .map(pair -> Set.of(pair.top(), pair.bottom())).toList();
         for (var round : differentLength.rounds()) {
@@ -291,13 +445,22 @@ public class ScheduledAlgorithmsSmoke {
         var first = session.startMatch(1);
         var second = session.startMatch(2);
         session.completeMatch(2, second.id(), Match.Team.B, null);
-        equal(0, session.scheduleProgress().orElseThrow().currentRound());
+        var partial = session.scheduleProgress().orElseThrow();
+        equal(0, partial.currentRound());
+        var fairness = new ScheduleFairness(initial, partial.played());
+        var firstRound = plan.rounds().getFirst();
+        equal(Set.of(firstRound.fixtures().getLast().id()), partial.results().keySet());
+        equal(new ScheduleFairness.Participation(0, 1, 0),
+            fairness.completedParticipation(firstRound, partial.results().keySet()));
         equal(first, session.snapshot().courts().getFirst().activeMatch().orElseThrow());
         reject(session::scheduleHistoryForReplan);
         session.completeMatch(1, first.id(), Match.Team.A, new Match.Score(11, 5));
         equal(1, session.scheduleProgress().orElseThrow().currentRound());
         var before = session.scheduleProgress().orElseThrow();
-        UUID removed = initial.roster().getLast();
+        var sameRoster = new ScheduleFairness(initial, before.played());
+        equal(2, sameRoster.playedMatches());
+        equal(3, sameRoster.firstEqualityMatch());
+        UUID removed = firstRound.fixtures().getFirst().top().first();
         reject(() -> session.removePlayer(removed));
         var arrival = session.addPlayer("Late arrival");
         var nextRoster = new ArrayList<>(initial.roster());
@@ -305,6 +468,14 @@ public class ScheduledAlgorithmsSmoke {
         nextRoster.add(arrival.id());
         var completed = session.scheduleHistoryForReplan();
         var remaining = found(request(nextRoster, List.of(), 2, SchedulePlan.Length.MATCHES, 3, Map.of()), completed);
+        var changedRoster = new ScheduleFairness(remaining.request(), completed);
+        equal(2, changedRoster.playedMatches());
+        equal(0, changedRoster.firstEqualityMatch());
+        var firstReplanned = ScheduleRules.validate(remaining, completed).matches().getFirst();
+        equal(3, firstReplanned.matches());
+        equal(11, firstReplanned.games().values().stream().mapToInt(Integer::intValue).sum());
+        equal(remaining.rounds().getFirst().fixtures().getFirst().players().contains(arrival.id()) ? 1 : 0,
+            firstReplanned.games().get(List.of(arrival.id())));
         var earlierPairs = new HashSet<DoublesTeam>();
         completed.forEach(played -> played.round().fixtures().forEach(fixture -> {
             earlierPairs.add(fixture.top());

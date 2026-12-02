@@ -24,6 +24,10 @@ public record SchedulePlan(Request request, List<Round> rounds) {
 
     public record Request(List<UUID> players, List<DoublesTeam> teams, List<Integer> courts,
                           Length length, int count, Map<Integer, Target> targets) {
+        public Request(List<UUID> players, List<DoublesTeam> teams, List<Integer> courts, Length length, int count) {
+            this(players, teams, courts, length, count, Map.of());
+        }
+
         public Request {
             players = List.copyOf(players);
             teams = List.copyOf(teams);

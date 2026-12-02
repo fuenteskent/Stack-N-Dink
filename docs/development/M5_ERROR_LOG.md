@@ -1,5 +1,17 @@
 # M5 development incidents
 
+## M5-03 — Match-based participation, 2026-12-02
+
+- Reproduce on `b8442d6` by generating a match request without custom targets, or by placing two fixtures in the same round. The report evaluates every fifth round and the final round only. A replan starts its reported game totals at zero.
+- The authorized behavior computes participation from each actual fixture count and carries completed games forward. The old search scored a handful of round boundaries and accepted its first hard-valid fallback without comparing intermediate disparities.
+- The fix lives in `ScheduleFairness`, `ScheduleRules`, `ScheduleSearch` and `ScheduleDialog`. Retest the ten-player example without manual input, multi-court intra-round prefixes and a continuing roster after replan. See [measured results](M5_PROGRESS.md).
+
+## Baseline verification incident — FIFO assertions, 2026-12-02
+
+- The initial baseline `clean verify` ran 28 tests with one slot-order failure. Final `clean test` and `clean verify` each ran 28 tests with two slot-order failures, zero errors and zero skips. An isolated run of the two unchanged JUnit methods against the compiled `b8442d6` production classes reproduced both failures.
+- The failures were `fifoMode_returnsAllFourPlayersToQueueTailInSlotOrder` at line 715 and `matchCompletionAndCancellation_returnPlayersInSlotOrderAndPreserveHistorySnapshots` at line 553. Both expect a single return order after a completed FIFO match. Commit `970c376` introduced the approved shuffle. An unseeded shuffle can occasionally produce the old order, which explains the differing suite counts.
+- The legacy `Milestone1Smoke.java:135` also failed on baseline and current code for the same reason. FIFO and formal assertions were left with the responsible owners. The seeded current FIFO check passed. See [QA corrections and reproduction](M5_HANDOFF.md).
+
 ## M5-01
 
 - Running offline Maven test during the M5 implementation reported `StackAndDinkApp.java:[91,105] illegal forward reference`. It should compile the schedule view action.
