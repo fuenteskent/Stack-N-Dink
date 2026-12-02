@@ -170,11 +170,7 @@ public class ScheduledAlgorithmsSmoke {
     }
 
     private static void crossModes() {
-        var live = session(StackingMode.FIFO, 8, 2);
-        var match = live.startMatch(1);
-        reject(() -> live.setStackingMode(StackingMode.ROTATING_PARTNERS));
-        live.cancelMatch(1, match.id());
-        live.setStackingMode(StackingMode.WIN_WIN_LOSE_LOSE);
+        var live = session(StackingMode.WIN_WIN_LOSE_LOSE, 8, 2);
         var ready = live.readyMatch(1).orElseThrow();
         live.completeMatch(1, ready.id(), Match.Team.B, null);
         var buffered = live.getPendingPlayers();
@@ -183,7 +179,7 @@ public class ScheduledAlgorithmsSmoke {
         live.setStackingMode(StackingMode.ROTATING_PARTNERS);
         equal(buffered, live.snapshot().waiting());
         equal(List.of(), live.getPendingPlayers());
-        equal(untouched, live.snapshot().courts().getLast());
+        equal(untouched.slots(), live.snapshot().courts().getLast().slots());
         reject(() -> live.startMatch(2));
         live.undo();
         equal(buffered, live.getPendingPlayers());
@@ -202,8 +198,10 @@ public class ScheduledAlgorithmsSmoke {
         check(held.snapshot().courts().getFirst().autofillPaused(), "approval preserves hold");
         var readyPlayer = held.snapshot().courts().getLast().slots().getFirst().orElseThrow();
         var snapshot = held.snapshot();
-        reject(() -> held.insertIntoQueue(snapshot.revision(), readyPlayer.id(), new OpenPlaySession.CourtSlot(2, 0), 0));
-        equal(snapshot, held.snapshot());
+        held.insertIntoQueue(snapshot.revision(), readyPlayer.id(), new OpenPlaySession.CourtSlot(2, 0), 0);
+        check(held.readyMatch(2).isEmpty() && held.fixtureOnCourt(2).isPresent(), "edited fixture cannot finish");
+        check(held.undo(), "restore fixture lineup");
+        equal(snapshot.courts(), held.snapshot().courts());
         check(!held.removeCourt(2), "scheduled court reserved");
         held.addPlayer("Late arrival");
         held.fillAvailableCourts();
@@ -211,9 +209,9 @@ public class ScheduledAlgorithmsSmoke {
         held.endScheduledPlay();
         held.setStackingMode(StackingMode.FIFO);
         held.fillAvailableCourts();
-        check(held.snapshot().courts().getLast().status() == OpenPlaySession.Status.READY, "normal autofill resumes");
+        check(held.readyMatch(2).isPresent(), "normal autofill resumes");
         invariant(held);
-        System.out.println("PASS integration WWLL buffer, mode guards, held courts, locked movement, and return to live play");
+        System.out.println("PASS integration WWLL buffer, mode guards, held courts, editable fixtures, and return to live play");
     }
 
     private static void tournament() {
@@ -270,7 +268,6 @@ public class ScheduledAlgorithmsSmoke {
                     }
                     check(!assignments.isEmpty(), "tournament progressed without deadlock");
                     maxPlaying = Math.max(maxPlaying, assignments.size());
-                    reject(session::endScheduledPlay);
                     for (var match : assignments.reversed()) {
                         var before = session.tournamentProgress().orElseThrow();
                         var courts = session.snapshot().courts();

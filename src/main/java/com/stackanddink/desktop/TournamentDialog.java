@@ -67,7 +67,7 @@ final class TournamentDialog {
         var manual = button("Arrange Matchups", this::editManualDraw);
         var random = button("Preview Random Draw", this::randomDraw);
         status.setWrapText(true);
-        var note = new Label("Approval locks these matchups and releases current unstarted lineups.");
+        var note = new Label("Approval replaces current lineups with bracket matchups.");
         note.setWrapText(true);
         var content = new VBox(8, picker, new HBox(8, manual, random), manualSlots, status, preview, note);
         var scroll = new ScrollPane(content);

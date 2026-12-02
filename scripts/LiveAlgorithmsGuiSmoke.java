@@ -20,6 +20,8 @@ import javafx.scene.control.ListView;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
+import javafx.scene.input.KeyCode;
+import javafx.scene.input.KeyEvent;
 import javafx.scene.input.MouseButton;
 import javafx.scene.input.MouseEvent;
 import javafx.stage.Stage;
@@ -41,8 +43,12 @@ public class LiveAlgorithmsGuiSmoke {
             new StackAndDinkApp().start(stage);
             Platform.runLater(() -> {
                 try {
-                    smoke(stage);
-                    scheduledSmoke();
+                    if (getParameters().getRaw().contains("core-usability")) {
+                        coreUsability(stage);
+                    } else {
+                        smoke(stage);
+                        scheduledSmoke();
+                    }
                     exitCode = 0;
                 } catch (Throwable error) {
                     error.printStackTrace();
@@ -51,6 +57,62 @@ public class LiveAlgorithmsGuiSmoke {
                 }
             });
         }
+    }
+
+    private static void coreUsability(Stage stage) {
+        Parent root = stage.getScene().getRoot();
+        dialog("Add Players", pane -> {
+            TextArea names = (TextArea) pane.lookup(".text-area");
+            names.setText("A");
+            names.positionCaret(1);
+            names.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, KeyEvent.CHAR_UNDEFINED, "", KeyCode.ENTER,
+                false, false, false, false));
+            equal("A\n", names.getText());
+            names.appendText("B\nC\nD");
+            click(pane, "Add Players");
+        }, () -> click(root, "+ Add Player"));
+        equal(List.of("A", "B", "C", "D"), paddles(root, 0));
+        check(root.lookupAll(".button").stream().map(Button.class::cast)
+            .noneMatch(button -> List.of("Start Game", "Cancel Game").contains(button.getText())), "Only Finish Game is offered");
+        dialog("Finish Game — Court 1", pane -> click(pane, "Cancel"), () -> click(court(root, 0), "Finish Game"));
+        equal(List.of("A", "B", "C", "D"), paddles(root, 0));
+        dialog("Player Options", options -> dialog("Rename Player", pane -> {
+            ((TextField) pane.lookup(".text-field")).setText("Renamed A");
+            click(pane, "OK");
+        }, () -> click(options, "Rename Player")), () -> openPaddle(court(root, 0), "A"));
+        equal(List.of("Renamed A", "B", "C", "D"), paddles(root, 0));
+        click(root, "Undo");
+        dialog("Reset Session", pane -> click(pane, "Cancel"), () -> click(root, "Reset Session"));
+        equal(List.of("A", "B", "C", "D"), paddles(root, 0));
+        click(root, "Viewing Mode");
+        check(!button(root, "Reset Session").isVisible(), "Reset is private to the organizer");
+        click(root, "Exit Viewing Mode");
+        dialog("Reset Session", pane -> click(pane, "Reset Session"), () -> click(root, "Reset Session"));
+        equal(List.of(), paddles(root, 0));
+        check(button(root, "Undo").isDisabled(), "Reset clears Undo");
+
+        @SuppressWarnings("unchecked")
+        ComboBox<StackingMode> mode = (ComboBox<StackingMode>) root.lookup(".mode-picker");
+        select(mode, StackingMode.SKILL_BASED);
+        dialog("Add Players", pane -> {
+            TextArea names = (TextArea) pane.lookup(".text-area");
+            names.setText("Anne-Marie - 3.25\nB - NR\nC\nD - Bad");
+            click(pane, "Add Players");
+            containsLabel(pane, "Line 4");
+            check(names.getText().endsWith("D - Bad"), "Invalid text stays open for editing");
+            names.setText("Anne-Marie - 3.25\nB - NR\nC\nD - 6.5");
+            click(pane, "Add Players");
+        }, () -> click(root, "+ Add Player"));
+        equal(4, paddles(root, 0).size());
+        click(root, "Viewing Mode");
+        var tiles = court(root, 0).lookupAll(".player-tile");
+        check(tiles.stream().allMatch(tile -> tile.getOnMouseClicked() == null), "Presentation omits private player actions");
+        check(tiles.stream().map(Node::getAccessibleText).noneMatch(text -> text.contains("3.25") || text.contains("6.5")),
+            "Presentation omits estimates");
+        click(root, "Exit Viewing Mode");
+        click(root, "Undo");
+        equal(List.of(), paddles(root, 0));
+        System.out.println("PASS synthetic JavaFX Finish Game, multiline FIFO and M6 registration, validation, Reset and Undo");
     }
 
     private static void scheduledSmoke() {

@@ -118,7 +118,7 @@ final class ScheduleDialog {
         shorter.setDisable(true);
         generate.setOnAction(event -> generate(false));
         shorter.setOnAction(event -> generate(true));
-        var note = new Label("Approval releases current unstarted lineups. Held courts stay held.");
+        var note = new Label("Approval replaces current lineups. Held courts stay held.");
         note.setWrapText(true);
         var content = new VBox(8, inputs, new HBox(8, generate, shorter), status, preview, note);
         VBox.setVgrow(preview, Priority.ALWAYS);

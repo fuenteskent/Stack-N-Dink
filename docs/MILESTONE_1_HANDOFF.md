@@ -80,3 +80,33 @@ Modified existing application files are `src/main/java/com/stackanddink/core/Ope
 Created `src/main/java/com/stackanddink/core/Match.java`, `src/main/java/com/stackanddink/core/StackingMode.java`, `scripts/Milestone1Smoke.java`, `docs/MILESTONE_1_PROGRESS.md`, `docs/MILESTONE_1_HANDOFF.md`, and `docs/development/MILESTONE_1_ERROR_LOG.md`. Maven configuration and formal QA infrastructure were preserved.
 
 Suggested commits are `feat: implement milestone 1 open-play session and court mechanics` and `docs: record milestone 1 verification and QA handoff`. Obtain the project owner's requirements for the first stacking algorithm before the next scheduling milestone. Restart persistence is still pending, including completed-game history.
+# Core usability follow-up
+
+Role 2 developed this refinement on `fix/core-system-usability` from clean baseline `f59cad2`. The [requirements amendment](MILESTONE_1_REQUIREMENTS.md#core-usability-amendment-december-2-2026) governs lifecycle changes. Role 3 owns the formal suite and QA records.
+
+- Full eligible courts now have active match IDs and timestamps immediately. `readyMatch` exposes the active match and the compatibility method `startMatch` returns that same match. Live mode selection affects new activations. A match already active at selection retains the mode captured then. A lineup change invalidates the old result ID. Match completion uses the verified lineup and existing algorithm rotation. Actual movement, activation, ratings, and schedule progress are included in Undo.
+- Manual fixture edits leave the arrangement visible. The existing schedule or bracket retains its fixture ID. Restoring the scheduled team composition enables Finish Game. Organizers can replan between complete rounds. Tournament advances the winner identified by the confirmed match's actual team.
+- `registerPlayerLines` validates all rows, then applies a single registration. M6 ratings use a spaced hyphen separator. Enter an omitted or NR estimate for the existing calibration flow. `resetSession` clears state, results and Undo and opens court 1 under FIFO.
+
+## Verification and QA changes
+
+Baseline `mvn clean verify` ran 28 tests with 26 passing, two failures, zero errors and zero skipped. Both fixed order expectations reproduced at `OpenPlaySessionTest.java:553` and `:715`. The first full implementation run passed Maven compile. Both Maven test and verify reported 28 tests, 18 passing, ten failing, zero errors and zero skipped. The exact first failing assertions were:
+
+| Lines | QA correction |
+| --- | --- |
+| 190, 225, 262, 626, 763, 830 | A full eligible court is PLAYING. Keep the original filling, hold, Undo and WWLL routing assertions. |
+| 403 | Allow moves on active courts. Keep invalid source, bounds and stale revision checks. Assert both affected lineups and rejection of obsolete result IDs. |
+| 546 | Dismissing the result dialog leaves the active match and history unchanged. The compatibility cancellation helper renews the identity for the same full lineup. The baseline FIFO shuffle assertion later in this method still needs its own correction. |
+| 591 | Select the exercise mode before completing the lineup to test attribution. Verify that an already active match retains its captured mode across live mode changes. |
+| 715 | Keep incumbent FIFO priority and assert one permutation of the finishers across court and waiting queue. |
+
+Run `java -Xmx256m --class-path target/classes scripts/CoreUsabilitySmoke.java` and the same command with `scripts/ScheduledAlgorithmsSmoke.java` to reproduce developer evidence. Run `LiveAlgorithmsGuiSmoke core-usability` with the [existing JavaFX module path setup](development/SCHEDULED_ALGORITHMS_PROGRESS.md#reproduction) for synthetic UI verification. The native application launched and Windows reported a titled Stack-N-Dink window. The Computer Use app and window inventories did not expose it as a target. Verify physical drag, double-click, Enter, and reset confirmation independently. A full Maven verify has not passed.
+
+## Changed files and suggested commits
+
+- Production — `OpenPlaySession.java`, `Match.java`, `TournamentBracket.java`, `StackAndDinkApp.java`, `ScheduleDialog.java`, `TournamentDialog.java`
+- Developer checks — `scripts/CoreUsabilitySmoke.java`, `scripts/ScheduledAlgorithmsSmoke.java`, `scripts/LiveAlgorithmsGuiSmoke.java`, `scripts/AdaptiveSessionCheck.java`, `scripts/AdaptiveManualCheck.java`
+- Requirements and records — `docs/MILESTONE_1_REQUIREMENTS.md`, `docs/MILESTONE_1_PROGRESS.md`, `docs/MILESTONE_1_HANDOFF.md`, `docs/development/MILESTONE_1_ERROR_LOG.md`
+- Algorithm specifications in `docs/algorithms` — `M2_FIFO.md`, `M3_WWLL.md`, `M4_WINNER_STAYS.md`, `M5_ROTATING_PARTNERS.md`, `M6_ADAPTIVE_SKILL.md`, `M7_FIXED_PARTNERS.md`, `M8_TOURNAMENT.md`
+
+Suggested commits are `feat(core): activate courts and reconcile organizer edits`, followed by `feat(desktop): add batch registration and session reset` and verification and documentation with the corresponding feature commits.

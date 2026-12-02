@@ -7,7 +7,11 @@ import java.util.Optional;
 import java.util.UUID;
 
 /** `mode` records the scheduling policy for this match. */
-public record Match(UUID id, int courtNumber, List<Player> players, StackingMode mode) {
+public record Match(UUID id, int courtNumber, List<Player> players, StackingMode mode, Instant startedAt) {
+    public Match(UUID id, int courtNumber, List<Player> players, StackingMode mode) {
+        this(id, courtNumber, players, mode, Instant.now());
+    }
+
     public Match {
         players = List.copyOf(players);
     }

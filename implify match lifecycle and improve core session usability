@@ -1,0 +1,22 @@
+ docs/MILESTONE_1_HANDOFF.md                        |  30 [32m+++[m
+ docs/MILESTONE_1_PROGRESS.md                       |   7 [32m+[m
+ docs/MILESTONE_1_REQUIREMENTS.md                   |  11 [32m+[m
+ docs/algorithms/M2_FIFO.md                         |   5 [32m+[m[31m-[m
+ docs/algorithms/M3_WWLL.md                         |   2 [32m+[m[31m-[m
+ docs/algorithms/M4_WINNER_STAYS.md                 |   4 [32m+[m[31m-[m
+ docs/algorithms/M5_ROTATING_PARTNERS.md            |   1 [32m+[m
+ docs/algorithms/M6_ADAPTIVE_SKILL.md               |   4 [32m+[m[31m-[m
+ docs/algorithms/M7_FIXED_PARTNERS.md               |   1 [32m+[m
+ docs/algorithms/M8_TOURNAMENT.md                   |   1 [32m+[m
+ docs/development/MILESTONE_1_ERROR_LOG.md          |  20 [32m++[m
+ scripts/AdaptiveManualCheck.java                   |   4 [32m+[m[31m-[m
+ scripts/AdaptiveSessionCheck.java                  |   9 [32m+[m[31m-[m
+ scripts/LiveAlgorithmsGuiSmoke.java                |  66 [32m++++[m[31m-[m
+ scripts/ScheduledAlgorithmsSmoke.java              |  19 [32m+[m[31m-[m
+ src/main/java/com/stackanddink/core/Match.java     |   6 [32m+[m[31m-[m
+ .../com/stackanddink/core/OpenPlaySession.java     | 280 [32m+++++++++++++[m[31m--------[m
+ .../com/stackanddink/core/TournamentBracket.java   |   8 [32m+[m[31m-[m
+ .../com/stackanddink/desktop/ScheduleDialog.java   |   2 [32m+[m[31m-[m
+ .../com/stackanddink/desktop/StackAndDinkApp.java  | 134 [32m+++++[m[31m-----[m
+ .../com/stackanddink/desktop/TournamentDialog.java |   2 [32m+[m[31m-[m
+ 21 files changed, 415 insertions(+), 201 deletions(-)

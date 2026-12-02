@@ -23,13 +23,16 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
 import java.util.random.RandomGenerator;
+import java.util.regex.Pattern;
 
 /** Authoritative state for one open-play session. Commands run on the caller's session thread. */
 public class OpenPlaySession {
     public static final int SLOT_COUNT = 4;
     private static final int UNDO_LIMIT = 32;
+    private static final Pattern RATING_SEPARATOR = Pattern.compile("\\h+-\\h+|\\h+-$");
+    private static final Pattern DECIMAL_RATING = Pattern.compile("[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?");
 
-    private final UUID sessionId = UUID.randomUUID();
+    private UUID sessionId = UUID.randomUUID();
     private final Deque<UndoFrame> undoHistory = new ArrayDeque<>();
     private final List<Match.Result> history = new ArrayList<>();
     private final RandomGenerator random;
@@ -127,7 +130,6 @@ public class OpenPlaySession {
         if (state.mode != StackingMode.TOURNAMENT || scheduledLineupsLocked()) {
             throw new IllegalArgumentException("Select Tournament and finish or end any current event.");
         }
-        requireNoPlaying("Cancel or finish playing games before approving a bracket.");
         if (availableScheduledCourts().isEmpty() || bracket.teams().stream()
             .anyMatch(team -> !state.roster.keySet().containsAll(team.players()))) {
             throw new IllegalArgumentException("The bracket needs all selected players and an eligible court.");
@@ -140,7 +142,7 @@ public class OpenPlaySession {
     }
 
     public List<Integer> tournamentAssignableCourts() {
-        return state.courts.values().stream().filter(court -> !court.autofillPaused && court.activeMatch == null)
+        return state.courts.values().stream().filter(court -> !court.autofillPaused)
             .map(court -> court.court.number()).toList();
     }
 
@@ -148,19 +150,16 @@ public class OpenPlaySession {
         if (state.tournament == null) {
             return List.of();
         }
-        return state.tournament.games().stream().filter(TournamentBracket.Game::ready).filter(game -> {
-            CourtState assigned = courtForFixture(game.id());
-            return assigned == null || assigned.activeMatch == null;
-        }).toList();
+        return state.tournament.games().stream().filter(TournamentBracket.Game::ready).toList();
     }
 
     public void assignTournamentGame(long expectedRevision, UUID fixtureId, int courtNumber) {
         requirePlanRevision(expectedRevision);
         var game = tournamentAssignableGames().stream().filter(candidate -> candidate.id().equals(fixtureId))
-            .findFirst().orElseThrow(() -> new IllegalArgumentException("Choose a ready, unstarted matchup."));
+            .findFirst().orElseThrow(() -> new IllegalArgumentException("Choose a ready matchup."));
         CourtState target = requireCourt(courtNumber);
-        if (target.autofillPaused || target.activeMatch != null) {
-            throw new IllegalArgumentException("Choose an unheld court without a playing match.");
+        if (target.autofillPaused) {
+            throw new IllegalArgumentException("Choose an unheld court.");
         }
         CourtState original = courtForFixture(fixtureId);
         if (original == target) {
@@ -168,13 +167,22 @@ public class OpenPlaySession {
         }
         var displaced = tournamentAssignableGames().stream().filter(candidate -> candidate.id().equals(target.fixture))
             .findFirst();
+        var available = new HashSet<>(state.waiting);
+        Arrays.stream(target.slots).filter(Objects::nonNull).forEach(available::add);
+        if (original != null) {
+            Arrays.stream(original.slots).filter(Objects::nonNull).forEach(available::add);
+        }
+        if (!available.containsAll(game.players())) {
+            throw new IllegalArgumentException("Return the matchup's players from other courts before reassigning it.");
+        }
         change(() -> {
             if (original != null) {
                 releaseCourt(original);
             }
             releaseCourt(target);
             assignFixture(target, game.id(), game.players());
-            if (original != null && displaced.isPresent()) {
+            if (original != null && !original.autofillPaused && displaced.isPresent()
+                && state.waiting.containsAll(displaced.get().players())) {
                 var other = displaced.get();
                 assignFixture(original, other.id(), other.players());
             }
@@ -190,21 +198,19 @@ public class OpenPlaySession {
         if (state.tournament == null) {
             return;
         }
-        var ready = state.tournament.games().stream().filter(TournamentBracket.Game::ready)
-            .filter(game -> courtForFixture(game.id()) == null).iterator();
+        var ready = new ArrayList<>(state.tournament.games().stream().filter(TournamentBracket.Game::ready)
+            .filter(game -> courtForFixture(game.id()) == null).toList());
         for (CourtState court : state.courts.values()) {
-            if (!ready.hasNext()) {
-                return;
-            }
-            if (court.count() == 0 && !court.autofillPaused) {
-                var game = ready.next();
-                assignFixture(court, game.id(), game.players());
+            if (court.fixture == null && court.count() == 0 && !court.autofillPaused) {
+                ready.stream().filter(game -> state.waiting.containsAll(game.players())).findFirst().ifPresent(game -> {
+                    assignFixture(court, game.id(), game.players());
+                    ready.remove(game);
+                });
             }
         }
     }
 
     public List<SchedulePlan.PlayedRound> scheduleHistoryForReplan() {
-        requireNoPlaying("Cancel or finish playing games before replanning.");
         if (state.schedule == null) {
             return List.of();
         }
@@ -220,7 +226,6 @@ public class OpenPlaySession {
         if (state.mode != (plan.request().fixed() ? StackingMode.ROUND_ROBIN : StackingMode.ROTATING_PARTNERS)) {
             throw new IllegalArgumentException("The proposal is for a different stacking mode.");
         }
-        requireNoPlaying("Cancel or finish playing games before approving a schedule.");
         if (!replan && scheduledLineupsLocked()) {
             throw new IllegalArgumentException("Replan or end the current schedule first.");
         }
@@ -245,7 +250,6 @@ public class OpenPlaySession {
         if (!scheduledLineupsLocked()) {
             throw new IllegalArgumentException("There is no active schedule.");
         }
-        requireNoPlaying("Cancel or finish playing games before ending the schedule.");
         change(() -> {
             state.courts.values().forEach(this::releaseCourt);
             state.schedule = null;
@@ -256,12 +260,6 @@ public class OpenPlaySession {
     private void requirePlanRevision(long expected) {
         if (revision != expected) {
             throw new IllegalArgumentException("The session changed. Review the current state and try again.");
-        }
-    }
-
-    private void requireNoPlaying(String message) {
-        if (state.courts.values().stream().anyMatch(court -> court.activeMatch != null)) {
-            throw new IllegalArgumentException(message);
         }
     }
 
@@ -330,13 +328,16 @@ public class OpenPlaySession {
             throw new IllegalArgumentException("That player is no longer in the session.");
         }
         CourtState court = courtOf(player);
-        if (court != null && court.activeMatch != null) {
-            throw new IllegalArgumentException("Finish or cancel the game before editing a player's skill.");
-        }
         Rating previous = state.skills.get(player);
         Rating correction = new Rating(estimate, previous == null ? 0 : previous.games(), false);
         if (!correction.equals(previous)) {
-            change(() -> state.skills.put(player, correction));
+            change(() -> {
+                state.skills.put(player, correction);
+                if (court != null && court.activeMatch != null && court.activeMatch.mode() == StackingMode.SKILL_BASED) {
+                    refreshParticipantDetails(court);
+                    court.skillAtStart = Arrays.stream(court.slots).map(state.skills::get).toList();
+                }
+            });
         }
     }
 
@@ -344,6 +345,47 @@ public class OpenPlaySession {
         List<Player> players = names.stream().map(OpenPlaySession::validatedName)
             .map(name -> new Player(UUID.randomUUID(), name)).toList();
         return registerPlayers(players, Map.of());
+    }
+
+    public List<Player> registerPlayerLines(String input) {
+        var players = new ArrayList<Player>();
+        var ratings = new LinkedHashMap<UUID, Rating>();
+        var lines = input.lines().toList();
+        for (int index = 0; index < lines.size(); index++) {
+            String name = lines.get(index).stripTrailing();
+            if (name.isBlank()) {
+                continue;
+            }
+            String estimate = "";
+            if (state.mode == StackingMode.SKILL_BASED) {
+                var separator = RATING_SEPARATOR.matcher(name);
+                int start = -1;
+                int end = -1;
+                while (separator.find()) {
+                    start = separator.start();
+                    end = separator.end();
+                }
+                if (start >= 0) {
+                    estimate = name.substring(end).strip();
+                    name = name.substring(0, start);
+                }
+            }
+            try {
+                var player = new Player(UUID.randomUUID(), validatedName(name));
+                if (!estimate.isEmpty() && !estimate.equalsIgnoreCase("NR")) {
+                    if (!DECIMAL_RATING.matcher(estimate).matches()) {
+                        throw new IllegalArgumentException("Enter a decimal skill estimate from 2.0 to 7.0 or NR.");
+                    }
+                    ratings.put(player.id(), new Rating(Double.parseDouble(estimate), 0, false));
+                }
+                players.add(player);
+            } catch (NumberFormatException invalid) {
+                throw new IllegalArgumentException("Line " + (index + 1) + " — Enter a number from 2.0 to 7.0 or NR.", invalid);
+            } catch (IllegalArgumentException invalid) {
+                throw new IllegalArgumentException("Line " + (index + 1) + " — " + invalid.getMessage(), invalid);
+            }
+        }
+        return registerPlayers(List.copyOf(players), ratings);
     }
 
     private List<Player> registerPlayers(List<Player> players, Map<UUID, Rating> initialSkills) {
@@ -378,8 +420,8 @@ public class OpenPlaySession {
         change(() -> {
             state.roster.put(player, new Player(player, normalized));
             CourtState court = courtOf(player);
-            if (court != null) {
-                court.lineupChanged();
+            if (court != null && court.activeMatch != null) {
+                refreshParticipantDetails(court);
             }
         });
     }
@@ -401,16 +443,11 @@ public class OpenPlaySession {
             throw new IllegalArgumentException("Finish or end the tournament before removing a bracket player.");
         }
         CourtState court = courtOf(player);
-        if ((court != null && (court.activeMatch != null || state.mode != StackingMode.WIN_WIN_LOSE_LOSE))
-            || (state.mode != StackingMode.WIN_WIN_LOSE_LOSE && !state.waiting.contains(player))) {
-            throw new IllegalArgumentException("Move that player to the waiting queue before removal.");
-        }
         change(() -> {
             releasePending();
             if (court != null) {
                 int slot = Arrays.asList(court.slots).indexOf(player);
-                vacate(court, slot, slot + 1);
-                court.resetStreak();
+                replace(new CourtSlot(court.court.number(), slot), null);
             } else {
                 state.waiting.remove(player);
             }
@@ -480,6 +517,16 @@ public class OpenPlaySession {
         return session;
     }
 
+    public void resetSession() {
+        state = new State();
+        nextCourtNumber = 1;
+        createCourt();
+        sessionId = UUID.randomUUID();
+        history.clear();
+        undoHistory.clear();
+        revision++;
+    }
+
     private Court createCourt() {
         Court court = new Court(nextCourtNumber++);
         state.courts.put(court.number(), new CourtState(court));
@@ -489,8 +536,7 @@ public class OpenPlaySession {
 
     public boolean removeCourt(int courtNumber) {
         CourtState court = state.courts.get(courtNumber);
-        if (court == null || court.activeMatch != null
-            || courtReservedForEvent(courtNumber)
+        if (court == null || courtReservedForEvent(courtNumber)
             || (court.count() != 0 && state.mode != StackingMode.WIN_WIN_LOSE_LOSE)) {
             return false;
         }
@@ -512,7 +558,11 @@ public class OpenPlaySession {
         }
         change(() -> {
             court.autofillPaused = false;
-            fillCourts();
+            if (state.schedule != null && !state.schedule.finished()) {
+                dispatchScheduledRound();
+            } else {
+                fillCourts();
+            }
         });
     }
 
@@ -539,6 +589,15 @@ public class OpenPlaySession {
     }
 
     private void applyMove(UUID player, Location source, Location target, UUID occupant) {
+        CourtState sameSide = null;
+        Match.Team retainedSide = null;
+        int retainedWins = 0;
+        if (source instanceof CourtSlot from && target instanceof CourtSlot to
+            && from.courtNumber() == to.courtNumber() && from.slot() / 2 == to.slot() / 2 && occupant != null) {
+            sameSide = requireCourt(from.courtNumber());
+            retainedSide = sameSide.retainedSide;
+            retainedWins = sameSide.retainedWins;
+        }
         int queueSize = state.waiting.size();
         if (crossesAreas(source, target) || source instanceof PendingPosition) {
             releasePending();
@@ -551,6 +610,10 @@ public class OpenPlaySession {
             replace(source, occupant);
         }
         replace(target, player);
+        if (sameSide != null) {
+            sameSide.retainedSide = retainedSide;
+            sameSide.retainedWins = retainedWins;
+        }
     }
 
     /** Inserts at a gap in the currently displayed queue, including before the first or after the last paddle. */
@@ -612,15 +675,14 @@ public class OpenPlaySession {
             if (scheduledLineupsLocked()) {
                 throw new IllegalArgumentException("Finish or explicitly end the active schedule first.");
             }
-            if (mode.isScheduled()) {
-                requireNoPlaying("Finish or cancel active games before selecting a planned mode.");
-            }
             change(() -> {
                 releasePending();
                 state.schedule = null;
                 state.tournament = null;
                 state.mode = mode;
-                state.courts.values().forEach(CourtState::lineupChanged);
+                if (mode.isScheduled()) {
+                    state.courts.values().forEach(CourtState::lineupChanged);
+                }
                 if (mode == StackingMode.SKILL_BASED) {
                     fillSkillCourts();
                 }
@@ -642,51 +704,46 @@ public class OpenPlaySession {
         }
     }
 
+    /** Compatibility entry point for callers that explicitly requested a start. */
     public Match startMatch(int courtNumber) {
-        CourtState court = requireCourt(courtNumber);
-        if (court.status() != Status.READY) {
-            throw new IllegalArgumentException("Only a ready court can start a game.");
-        }
-        if (state.mode.isScheduled() && court.fixture == null) {
-            throw new IllegalArgumentException("Approve a scheduled fixture before starting this court.");
-        }
-        Match match = matchFor(court, UUID.randomUUID());
-        change(() -> {
-            court.activeMatch = match;
-            if (match.mode() == StackingMode.SKILL_BASED) {
-                var players = match.players().stream().map(Player::id).toList();
-                initializeSkill(players);
-                court.skillAtStart = players.stream().map(state.skills::get).toList();
-            }
-            court.activeWinLimit = match.mode() == StackingMode.WINNER_STAYS ? state.winnerStaysLimit : 0;
-        });
-        return match;
+        return readyMatch(courtNumber).orElseThrow(() -> new IllegalArgumentException("That court has no active match."));
     }
 
     public Optional<Match> readyMatch(int courtNumber) {
-        CourtState court = requireCourt(courtNumber);
-        return state.mode == StackingMode.WIN_WIN_LOSE_LOSE && court.status() == Status.READY
-            ? Optional.of(matchFor(court, court.readyId)) : Optional.empty();
+        return Optional.ofNullable(requireCourt(courtNumber).activeMatch);
     }
 
-    private Match matchFor(CourtState court, UUID id) {
-        List<Player> players = Arrays.stream(court.slots).map(state.roster::get).toList();
-        return new Match(id, court.court.number(), players, state.mode);
+    private void activateFullCourts() {
+        for (CourtState court : state.courts.values()) {
+            if (court.activeMatch != null || court.count() != SLOT_COUNT
+                || (state.mode.isScheduled() && !matchesFixture(court))) {
+                continue;
+            }
+            var players = Arrays.stream(court.slots).map(state.roster::get).toList();
+            court.activeMatch = new Match(UUID.randomUUID(), court.court.number(), players, state.mode);
+            if (state.mode == StackingMode.SKILL_BASED) {
+                initializeSkill(List.of(court.slots));
+                court.skillAtStart = Arrays.stream(court.slots).map(state.skills::get).toList();
+            }
+            court.activeWinLimit = state.mode == StackingMode.WINNER_STAYS ? state.winnerStaysLimit : 0;
+        }
     }
 
+    private void refreshParticipantDetails(CourtState court) {
+        Match current = court.activeMatch;
+        var players = Arrays.stream(court.slots).map(state.roster::get).toList();
+        court.activeMatch = new Match(UUID.randomUUID(), current.courtNumber(), players, current.mode(), current.startedAt());
+    }
+
+    /** Invalidates the result identity and immediately reconciles the full court. */
     public void cancelMatch(int courtNumber, UUID matchId) {
         CourtState court = requireActiveMatch(courtNumber, matchId);
-        change(() -> {
-            court.activeMatch = null;
-            court.skillAtStart = List.of();
-            court.activeWinLimit = 0;
-            court.lineupChanged();
-        });
+        change(court::lineupChanged);
     }
 
     public Match.Result completeMatch(int courtNumber, UUID matchId, Match.Team winner, Match.Score score) {
         CourtState court = requireCourt(courtNumber);
-        Match match = court.activeMatch == null ? readyMatch(courtNumber).orElse(null) : court.activeMatch;
+        Match match = court.activeMatch;
         if (match == null || !match.id().equals(matchId)) {
             throw new IllegalArgumentException("That match is no longer current.");
         }
@@ -752,7 +809,16 @@ public class OpenPlaySession {
         ScheduleProgress progress = state.schedule;
         if (!progress.finished()) {
             for (var fixture : progress.plan().rounds().get(progress.currentRound()).fixtures()) {
-                assignFixture(requireCourt(fixture.court()), fixture.id(), fixture.players());
+                if (progress.results().containsKey(fixture.id())) {
+                    continue;
+                }
+                CourtState court = requireCourt(fixture.court());
+                if (court.count() == 0 && !court.autofillPaused && state.waiting.containsAll(fixture.players())) {
+                    assignFixture(court, fixture.id(), fixture.players());
+                } else if (!fixture.id().equals(court.fixture)) {
+                    court.fixture = fixture.id();
+                    court.lineupChanged();
+                }
             }
         }
     }
@@ -883,6 +949,7 @@ public class OpenPlaySession {
         T result;
         try {
             result = command.get();
+            activateFullCourts();
             if (!validState()) {
                 throw new IllegalStateException("The scheduling change would produce inconsistent session state.");
             }
@@ -1067,7 +1134,10 @@ public class OpenPlaySession {
                 }
                 court.slots[slot.slot()] = player;
                 court.manual[slot.slot()] = player != null;
-                court.resetStreak();
+                Match.Team side = slot.slot() < 2 ? Match.Team.A : Match.Team.B;
+                if (side == court.retainedSide) {
+                    court.resetStreak();
+                }
                 court.lineupChanged();
             }
             case PendingPosition ignored -> throw new IllegalStateException("Release pending players before moving them.");
@@ -1094,12 +1164,6 @@ public class OpenPlaySession {
         CourtState court = requireCourt(slot.courtNumber());
         if (slot.slot() < 0 || slot.slot() >= SLOT_COUNT) {
             throw new IllegalArgumentException("That court slot does not exist.");
-        }
-        if (court.activeMatch != null) {
-            throw new IllegalArgumentException("Cancel the active match before moving its paddles.");
-        }
-        if (scheduledLineupsLocked()) {
-            throw new IllegalArgumentException("Approved court lineups are controlled by the fixture or bracket.");
         }
         return court;
     }
@@ -1165,15 +1229,10 @@ public class OpenPlaySession {
 
     private boolean validScheduledAssignments() {
         boolean eventLocked = scheduledLineupsLocked();
-        Map<UUID, List<UUID>> assigned = new LinkedHashMap<>();
+        var assigned = new HashSet<UUID>();
         for (CourtState court : state.courts.values()) {
-            if (court.fixture == null) {
-                if (eventLocked && court.count() != 0) {
-                    return false;
-                }
-            } else if (!eventLocked || court.autofillPaused || court.count() != SLOT_COUNT
-                || (court.activeMatch != null && court.activeMatch.mode() != state.mode)
-                || assigned.put(court.fixture, List.of(court.slots)) != null) {
+            if (court.fixture != null && (!eventLocked || !assigned.add(court.fixture)
+                || (court.activeMatch != null && !matchesFixture(court)))) {
                 return false;
             }
         }
@@ -1184,13 +1243,30 @@ public class OpenPlaySession {
             var remaining = state.schedule.plan().rounds().get(state.schedule.currentRound()).fixtures().stream()
                 .filter(fixture -> !state.schedule.results().containsKey(fixture.id())).toList();
             return state.mode.isRoundSchedule() && assigned.size() == remaining.size()
-                && remaining.stream().allMatch(fixture -> fixture.players().equals(assigned.get(fixture.id()))
-                    && fixture.id().equals(requireCourt(fixture.court()).fixture));
+                && remaining.stream().allMatch(fixture -> fixture.id().equals(requireCourt(fixture.court()).fixture));
         }
         var ready = state.tournament.games().stream().filter(TournamentBracket.Game::ready).toList();
-        return state.mode == StackingMode.TOURNAMENT && assigned.entrySet().stream()
-            .allMatch(entry -> ready.stream().anyMatch(game ->
-                game.id().equals(entry.getKey()) && game.players().equals(entry.getValue())));
+        return state.mode == StackingMode.TOURNAMENT && assigned.stream()
+            .allMatch(id -> ready.stream().anyMatch(game -> game.id().equals(id)));
+    }
+
+    private boolean matchesFixture(CourtState court) {
+        if (court.fixture == null || court.count() != SLOT_COUNT) {
+            return false;
+        }
+        List<UUID> expected = state.schedule != null && !state.schedule.finished()
+            ? state.schedule.plan().rounds().get(state.schedule.currentRound()).fixtures().stream()
+                .filter(fixture -> fixture.id().equals(court.fixture)).map(SchedulePlan.Fixture::players).findFirst().orElse(List.of())
+            : state.tournament == null ? List.of() : state.tournament.games().stream()
+                .filter(game -> game.ready() && game.id().equals(court.fixture))
+                .map(TournamentBracket.Game::players).findFirst().orElse(List.of());
+        if (expected.isEmpty()) {
+            return false;
+        }
+        var top = new DoublesTeam(court.slots[0], court.slots[1]);
+        var bottom = new DoublesTeam(court.slots[2], court.slots[3]);
+        return Set.of(top, bottom).equals(Set.of(new DoublesTeam(expected.get(0), expected.get(1)),
+            new DoublesTeam(expected.get(2), expected.get(3))));
     }
 
     // History is append-only between undos, so frames only need its previous size.
@@ -1239,7 +1315,6 @@ public class OpenPlaySession {
         private boolean autofillPaused;
         private Match activeMatch;
         private List<Rating> skillAtStart = List.of();
-        private UUID readyId;
         private UUID fixture;
         private Match.Team retainedSide;
         private int retainedWins;
@@ -1250,7 +1325,9 @@ public class OpenPlaySession {
         }
 
         private void lineupChanged() {
-            readyId = count() == SLOT_COUNT ? UUID.randomUUID() : null;
+            activeMatch = null;
+            skillAtStart = List.of();
+            activeWinLimit = 0;
         }
 
         private void resetStreak() {
@@ -1280,7 +1357,6 @@ public class OpenPlaySession {
             copy.autofillPaused = autofillPaused;
             copy.activeMatch = activeMatch;
             copy.skillAtStart = skillAtStart;
-            copy.readyId = readyId;
             copy.fixture = fixture;
             copy.retainedSide = retainedSide;
             copy.retainedWins = retainedWins;

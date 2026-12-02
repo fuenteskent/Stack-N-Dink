@@ -169,11 +169,17 @@ public class StackAndDinkApp extends Application {
         VBox brand = new VBox(0, title, subtitle);
 
         Button history = actionButton("History", this::showHistory);
+        Button reset = actionButton("Reset Session", this::confirmResetSession);
+        reset.managedProperty().bind(reset.visibleProperty());
         undo.getStyleClass().add("outline-button");
+        undo.managedProperty().bind(undo.visibleProperty());
         undo.setOnAction(event -> runCommand(session::undo));
         viewing.getStyleClass().add("outline-button");
         viewing.setOnAction(event -> {
             viewingMode = !viewingMode;
+            reset.setVisible(!viewingMode);
+            undo.setVisible(!viewingMode);
+            modes.setVisible(!viewingMode);
             viewing.setText(viewingMode ? "Exit Viewing Mode" : "Viewing Mode");
             root.setBottom(viewingMode ? null : queuePanel);
             if (viewingMode) {
@@ -184,13 +190,14 @@ public class StackAndDinkApp extends Application {
             refresh();
         });
 
-        HBox actions = new HBox(10, history, undo, viewing);
+        HBox actions = new HBox(10, history, undo, reset, viewing);
         actions.setAlignment(Pos.CENTER_RIGHT);
         HBox.setHgrow(brand, Priority.ALWAYS);
         HBox heading = new HBox(20, brand, actions);
         heading.setAlignment(Pos.CENTER_LEFT);
 
         modes.setAccessibleText("Stacking mode");
+        modes.managedProperty().bind(modes.visibleProperty());
         modes.setTooltip(new Tooltip("Choose the stacking mode for upcoming games."));
         modes.getStyleClass().add("mode-picker");
         modes.setMaxWidth(Double.MAX_VALUE);
@@ -220,6 +227,18 @@ public class StackAndDinkApp extends Application {
         VBox top = new VBox(10, heading, modeControls, eventStatus, feedback);
         top.getStyleClass().add("app-header");
         return top;
+    }
+
+    private void confirmResetSession() {
+        var reset = new ButtonType("Reset Session", javafx.scene.control.ButtonBar.ButtonData.OK_DONE);
+        var dialog = new Alert(Alert.AlertType.CONFIRMATION,
+            "Clear all players, courts, matches, schedules, and session history?", ButtonType.CANCEL, reset);
+        dialog.initOwner(stage);
+        dialog.setTitle("Reset Session");
+        dialog.setHeaderText("Start a new session with one empty court?");
+        ((Button) dialog.getDialogPane().lookupButton(reset)).setDefaultButton(false);
+        ((Button) dialog.getDialogPane().lookupButton(ButtonType.CANCEL)).setDefaultButton(true);
+        dialog.showAndWait().filter(reset::equals).ifPresent(choice -> runCommand(session::resetSession));
     }
 
     private VBox buildQueuePanel() {
@@ -252,32 +271,35 @@ public class StackAndDinkApp extends Application {
     }
 
     private void promptAddPlayer() {
-        if (adaptiveSkill()) {
-            promptPrivateSkill(null);
-            return;
-        }
-        if (wwll() || session.snapshot().mode().isScheduled()) {
-            Dialog<ButtonType> dialog = new Dialog<>();
-            dialog.initOwner(stage);
-            dialog.setTitle("Add Players");
-            dialog.setHeaderText("Enter one player name per line");
-            TextArea names = new TextArea();
-            names.setAccessibleText("Player names");
-            names.setPrefRowCount(5);
-            dialog.getDialogPane().setContent(names);
-            dialog.getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
-            dialog.getDialogPane().lookupButton(ButtonType.OK).disableProperty().bind(
-                javafx.beans.binding.Bindings.createBooleanBinding(() -> names.getText().isBlank(), names.textProperty()));
-            dialog.showAndWait().filter(ButtonType.OK::equals).ifPresent(choice ->
-                runCommand(() -> session.addPlayers(names.getText().lines().filter(name -> !name.isBlank()).toList())));
-            return;
-        }
-        TextInputDialog dialog = new TextInputDialog();
-        dialog.setTitle("Add Player | Stack-N-Dink");
-        dialog.setHeaderText("Register a player");
-        dialog.setContentText("Player name:");
+        Dialog<ButtonType> dialog = new Dialog<>();
         dialog.initOwner(stage);
-        dialog.showAndWait().ifPresent(name -> runCommand(() -> session.addPlayer(name)));
+        dialog.setTitle("Add Players");
+        dialog.setHeaderText(adaptiveSkill()
+            ? "Enter one player per line. Use Name - Rating for known skill, or leave it blank or enter NR."
+            : "Enter one player name per line.");
+        TextArea names = new TextArea();
+        names.setAccessibleText("Player names");
+        names.setPrefRowCount(5);
+        var error = new Label();
+        error.setWrapText(true);
+        dialog.getDialogPane().setContent(new VBox(8, names, error));
+        var add = new ButtonType("Add Players", javafx.scene.control.ButtonBar.ButtonData.OK_DONE);
+        dialog.getDialogPane().getButtonTypes().addAll(add, ButtonType.CANCEL);
+        var submit = dialog.getDialogPane().lookupButton(add);
+        submit.disableProperty().bind(javafx.beans.binding.Bindings.createBooleanBinding(
+            () -> names.getText().isBlank(), names.textProperty()));
+        submit.addEventFilter(ActionEvent.ACTION, event -> {
+            try {
+                session.registerPlayerLines(names.getText());
+                feedback.setText("");
+                refresh();
+            } catch (IllegalArgumentException invalid) {
+                error.setText(invalid.getMessage());
+                event.consume();
+            }
+        });
+        dialog.setOnShown(event -> names.requestFocus());
+        dialog.showAndWait();
     }
 
     private boolean adaptiveSkill() {
@@ -288,26 +310,15 @@ public class StackAndDinkApp extends Application {
         if (viewingMode) {
             return;
         }
-        boolean adding = player == null;
         Dialog<ButtonType> dialog = new Dialog<>();
         dialog.initOwner(stage);
-        dialog.setTitle(adding ? "Add Player" : "Private Skill Estimate");
-        dialog.setHeaderText(adding ? "Register a player" : "Edit " + player.name());
-        TextField name = new TextField();
-        name.setAccessibleText("Player name");
+        dialog.setTitle("Private Skill Estimate");
+        dialog.setHeaderText("Edit " + player.name());
         TextField estimate = new TextField();
         estimate.setAccessibleText("Private skill estimate");
-        estimate.setPromptText(adding ? "2.0 to 7.0, blank or NR" : "2.0 to 7.0");
-        if (!adding) {
-            var current = session.skillEstimate(player.id());
-            if (current.isPresent()) {
-                estimate.setText(Double.toString(current.getAsDouble()));
-            }
-        }
+        estimate.setPromptText("2.0 to 7.0");
+        session.skillEstimate(player.id()).ifPresent(value -> estimate.setText(Double.toString(value)));
         var content = new VBox(8);
-        if (adding) {
-            content.getChildren().addAll(new Label("Player name"), name);
-        }
         var error = new Label();
         error.setWrapText(true);
         content.getChildren().addAll(new Label("Private skill estimate"), estimate, error);
@@ -316,18 +327,12 @@ public class StackAndDinkApp extends Application {
         dialog.getDialogPane().lookupButton(ButtonType.OK).addEventFilter(ActionEvent.ACTION, event -> {
             try {
                 String input = estimate.getText().strip();
-                if (adding) {
-                    Double value = input.isEmpty() || input.equalsIgnoreCase("NR") ? null : Double.valueOf(input);
-                    session.addPlayer(name.getText(), value);
-                } else {
-                    session.setSkillEstimate(player.id(), Double.parseDouble(input));
-                }
+                session.setSkillEstimate(player.id(), Double.parseDouble(input));
                 feedback.setText("");
                 refresh();
             } catch (NumberFormatException invalid) {
                 event.consume();
-                error.setText(adding ? "Enter a number from 2.0 to 7.0, NR, or leave blank."
-                    : "Enter a number from 2.0 to 7.0.");
+                error.setText("Enter a number from 2.0 to 7.0.");
             } catch (IllegalArgumentException invalid) {
                 event.consume();
                 error.setText(invalid.getMessage());
@@ -514,7 +519,7 @@ public class StackAndDinkApp extends Application {
             remove.setAccessibleText("Remove Court " + number);
             remove.setTooltip(new Tooltip("Remove Court " + number));
             boolean occupied = court.slots().stream().anyMatch(Optional::isPresent);
-            remove.setDisable(court.status() == Status.PLAYING || (occupied && !wwll()) || session.courtReservedForEvent(number));
+            remove.setDisable((occupied && !wwll()) || session.courtReservedForEvent(number));
             remove.setOnAction(event -> {
                 String question = occupied ? "Remove this court and return its players to the waiting queue?"
                     : "Remove this empty court from the session?";
@@ -535,26 +540,15 @@ public class StackAndDinkApp extends Application {
         footer.setMinHeight(42);
         footer.setPrefHeight(42);
         boolean planned = session.snapshot().mode().isScheduled();
-        if (court.status() == Status.READY && (!planned || session.fixtureOnCourt(number).isPresent())) {
-            session.readyMatch(number).ifPresentOrElse(
-                match -> footer.getChildren().add(actionButton("Finish Game", () -> showEndGame(match))),
-                () -> footer.getChildren().add(actionButton("Start Game", () -> runCommand(() -> session.startMatch(number)))));
-        }
-        court.activeMatch().ifPresent(match -> {
-            footer.getChildren().add(actionButton("End Game", () -> showEndGame(match)));
-            if (!viewingMode) {
-                footer.getChildren().add(actionButton("Cancel Game", () -> {
-                    if (confirm("Cancel game", "Cancel without recording a result? The players will stay on court.")) {
-                        runCommand(() -> session.cancelMatch(number, match.id()));
-                    }
-                }));
-            }
-        });
+        court.activeMatch().ifPresent(match ->
+            footer.getChildren().add(actionButton("Finish Game", () -> showEndGame(match))));
         if (court.autofillPaused() && !viewingMode && court.status() != Status.PLAYING) {
             footer.getChildren().add(actionButton("Resume Autofill", () -> runCommand(() -> session.resumeAutofill(number))));
         }
         if (footer.getChildren().isEmpty()) {
-            Label note = new Label(court.autofillPaused() ? "Autofill paused"
+            Label note = new Label(planned && session.fixtureOnCourt(number).isPresent()
+                ? "Restore the fixture lineup to finish"
+                : court.autofillPaused() ? "Autofill paused"
                 : planned ? "Waiting for scheduled fixture" : "Waiting for players");
             note.getStyleClass().add("court-footnote");
             footer.getChildren().add(note);
@@ -615,14 +609,14 @@ public class StackAndDinkApp extends Application {
             target.getStyleClass().add("court-slot");
             target.setPrefSize(166, 117);
             target.relocate(index % 2 == 0 ? 87 : 337, index < 2 ? 20 : 156);
-            if (!viewingMode && court.status() != Status.PLAYING && !session.scheduledLineupsLocked()) {
+            if (!viewingMode) {
                 wirePositionDrop(target, position);
                 if (player != null) {
                     wireDrag(occupant, player, position, revision);
                 }
             }
-            if (!viewingMode && (wwll() || adaptiveSkill()) && player != null) {
-                wireOptions(occupant, player, court.status() != Status.PLAYING);
+            if (!viewingMode && player != null) {
+                wireOptions(occupant, player, true);
             }
             field.getChildren().add(target);
         }
@@ -875,7 +869,7 @@ public class StackAndDinkApp extends Application {
     private void showEndGame(Match match) {
         Dialog<ButtonType> dialog = new Dialog<>();
         dialog.initOwner(stage);
-        dialog.setTitle("End Game — Court " + match.courtNumber());
+        dialog.setTitle("Finish Game — Court " + match.courtNumber());
         dialog.setHeaderText("Choose the winning team");
         ButtonType aWins = new ButtonType("Team A Wins");
         ButtonType bWins = new ButtonType("Team B Wins");

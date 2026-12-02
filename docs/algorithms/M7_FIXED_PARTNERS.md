@@ -19,6 +19,7 @@ Read 00_SHARED_RULES.md. This is distinct from WWLL's optional player-pair locks
 - Carry completed team counts, eligible opponent history and continuing streaks into replanning. An unchanged roster continues the existing cumulative targets and numbering. With a revised team roster, retain historical counts for stable teams, allocate later appearance targets to the lowest counts first, and derive the revised checkpoints from those counts and later fixtures. A newly formed team receives no credit for matches played with other partners. Revised exact checkpoints can shift or be absent.
 
 ## Runtime integration
+- A full assigned court activates when its teams match the approved fixture. Manual moves remain available. Only the approved team composition can record an official result.
 - Provide team setup, fixture preview, schedule approval, round/match progress. The planned schedule determines assignments; winners are recorded but do not change future fixtures. Proposed common round barrier: finish all fixtures in round before dispatching next. Idle courts may wait. Undo restores fixtures, history and statistics exactly. Viewing Mode uses same session. Late arrivals/departing teams require explicit replan of remaining matches, respecting completed matchups and streaks; do not silently rewrite history or enable early repeats. Keep mode selector honest.
 
 ## Verification / QA handoff
