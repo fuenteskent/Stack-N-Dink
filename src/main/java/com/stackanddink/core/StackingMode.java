@@ -17,7 +17,7 @@ public enum StackingMode {
     }
 
     public boolean isLive() {
-        return this == FIFO || this == WIN_WIN_LOSE_LOSE || this == WINNER_STAYS;
+        return this == FIFO || this == WIN_WIN_LOSE_LOSE || this == WINNER_STAYS || this == SKILL_BASED;
     }
 
     public boolean isScheduled() {

@@ -9,6 +9,9 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
+import java.util.OptionalDouble;
+import com.stackanddink.core.AdaptiveSkill.Rating;
 import java.util.Deque;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -309,14 +312,47 @@ public class OpenPlaySession {
         return addPlayers(Collections.singletonList(name)).getFirst();
     }
 
+    public Player addPlayer(String name, Double estimate) {
+        var player = new Player(UUID.randomUUID(), validatedName(name));
+        var initial = estimate == null ? Map.<UUID, Rating>of()
+            : Map.of(player.id(), new Rating(estimate, 0, false));
+        registerPlayers(List.of(player), initial);
+        return player;
+    }
+
+    public OptionalDouble skillEstimate(UUID player) {
+        Rating rating = state.skills.get(player);
+        return rating == null ? OptionalDouble.empty() : OptionalDouble.of(rating.estimate());
+    }
+
+    public void setSkillEstimate(UUID player, double estimate) {
+        if (!state.roster.containsKey(player)) {
+            throw new IllegalArgumentException("That player is no longer in the session.");
+        }
+        CourtState court = courtOf(player);
+        if (court != null && court.activeMatch != null) {
+            throw new IllegalArgumentException("Finish or cancel the game before editing a player's skill.");
+        }
+        Rating previous = state.skills.get(player);
+        Rating correction = new Rating(estimate, previous == null ? 0 : previous.games(), false);
+        if (!correction.equals(previous)) {
+            change(() -> state.skills.put(player, correction));
+        }
+    }
+
     public List<Player> addPlayers(List<String> names) {
         List<Player> players = names.stream().map(OpenPlaySession::validatedName)
             .map(name -> new Player(UUID.randomUUID(), name)).toList();
+        return registerPlayers(players, Map.of());
+    }
+
+    private List<Player> registerPlayers(List<Player> players, Map<UUID, Rating> initialSkills) {
         if (players.isEmpty()) {
             return players;
         }
         change(() -> {
             releasePending();
+            state.skills.putAll(initialSkills);
             for (Player player : players) {
                 state.roster.put(player.id(), player);
                 state.waiting.add(player.id());
@@ -380,6 +416,9 @@ public class OpenPlaySession {
             }
             state.roster.remove(player);
             state.gamesPlayed.remove(player);
+            state.skills.remove(player);
+            state.skillPartners.keySet().removeIf(pair -> pair.players().contains(player));
+            state.skillOpponents.keySet().removeIf(pair -> pair.players().contains(player));
             state.partnerships.keySet().removeIf(pair -> pair.contains(player));
             clearFixedPair(player);
             if (state.mode == StackingMode.WIN_WIN_LOSE_LOSE) {
@@ -582,6 +621,9 @@ public class OpenPlaySession {
                 state.tournament = null;
                 state.mode = mode;
                 state.courts.values().forEach(CourtState::lineupChanged);
+                if (mode == StackingMode.SKILL_BASED) {
+                    fillSkillCourts();
+                }
             });
         }
     }
@@ -611,6 +653,11 @@ public class OpenPlaySession {
         Match match = matchFor(court, UUID.randomUUID());
         change(() -> {
             court.activeMatch = match;
+            if (match.mode() == StackingMode.SKILL_BASED) {
+                var players = match.players().stream().map(Player::id).toList();
+                initializeSkill(players);
+                court.skillAtStart = players.stream().map(state.skills::get).toList();
+            }
             court.activeWinLimit = match.mode() == StackingMode.WINNER_STAYS ? state.winnerStaysLimit : 0;
         });
         return match;
@@ -631,6 +678,7 @@ public class OpenPlaySession {
         CourtState court = requireActiveMatch(courtNumber, matchId);
         change(() -> {
             court.activeMatch = null;
+            court.skillAtStart = List.of();
             court.activeWinLimit = 0;
             court.lineupChanged();
         });
@@ -661,6 +709,8 @@ public class OpenPlaySession {
                 completeScheduledFixture(court, result);
             } else if (match.mode() == StackingMode.WINNER_STAYS) {
                 rotateWinnerStays(court, match, winner);
+            } else if (match.mode() == StackingMode.SKILL_BASED) {
+                finishSkillMatch(court, match, winner);
             } else {
                 court.resetStreak();
                 vacate(court, 0, SLOT_COUNT);
@@ -738,7 +788,37 @@ public class OpenPlaySession {
                 fillWwllCourt(court);
             }
         } else {
-            match.players().forEach(player -> state.waiting.add(player.id()));
+            appendShuffledPlayers(match);
+            fillQueueOrder(court);
+        }
+    }
+
+    private void appendShuffledPlayers(Match match) {
+        var returning = new ArrayList<>(match.players().stream().map(Player::id).toList());
+        Collections.shuffle(returning, random);
+        state.waiting.addAll(returning);
+    }
+
+    private void finishSkillMatch(CourtState court, Match match, Match.Team winner) {
+        var updated = AdaptiveSkill.finish(court.skillAtStart, winner);
+        var players = match.players().stream().map(Player::id).toList();
+        for (int slot = 0; slot < SLOT_COUNT; slot++) {
+            state.skills.put(players.get(slot), updated.get(slot));
+        }
+        state.skillPartners.merge(new DoublesTeam(players.get(0), players.get(1)), 1, Integer::sum);
+        state.skillPartners.merge(new DoublesTeam(players.get(2), players.get(3)), 1, Integer::sum);
+        for (int top = 0; top < 2; top++) {
+            for (int bottom = 2; bottom < SLOT_COUNT; bottom++) {
+                state.skillOpponents.merge(new DoublesTeam(players.get(top), players.get(bottom)), 1, Integer::sum);
+            }
+        }
+        court.skillAtStart = List.of();
+        court.resetStreak();
+        vacate(court, 0, SLOT_COUNT);
+        appendShuffledPlayers(match);
+        if (state.mode == StackingMode.SKILL_BASED) {
+            fillSkillCourts();
+        } else {
             fillQueueOrder(court);
         }
     }
@@ -836,12 +916,74 @@ public class OpenPlaySession {
             }
             return;
         }
-        for (CourtState court : state.courts.values()) {
-            fillQueueOrder(court);
+        if (state.mode == StackingMode.SKILL_BASED) {
+            fillSkillCourts();
+        } else {
+            state.courts.values().forEach(this::fillQueueOrder);
         }
     }
 
+    private void initializeSkill(List<UUID> players) {
+        if (players.stream().anyMatch(id -> !state.skills.containsKey(id))) {
+            double median = AdaptiveSkill.median(List.copyOf(state.skills.values()));
+            for (UUID player : players) {
+                state.skills.putIfAbsent(player, new Rating(median, 0, true));
+            }
+        }
+    }
+
+    private void fillSkillCourts() {
+        var empty = new ArrayList<CourtState>();
+        for (CourtState court : state.courts.values()) {
+            if (!court.autofillPaused && court.activeMatch == null && court.count() < SLOT_COUNT) {
+                if (court.count() == 0) {
+                    empty.add(court);
+                } else {
+                    fillPartialSkillCourt(court);
+                }
+            }
+        }
+        int groups = Math.min(empty.size(), state.waiting.size() / SLOT_COUNT);
+        if (groups == 0) {
+            return;
+        }
+        var head = state.waiting.subList(0, groups * SLOT_COUNT);
+        var admitted = new ArrayList<>(head);
+        head.clear();
+        initializeSkill(admitted);
+        admitted.sort(Comparator.comparingDouble(id -> state.skills.get(id).estimate()));
+        for (int i = 0; i < groups; i++) {
+            var group = admitted.subList(i * SLOT_COUNT, (i + 1) * SLOT_COUNT);
+            var lineup = AdaptiveSkill.pair(group, state.skills, state.skillPartners, state.skillOpponents, random);
+            CourtState court = empty.get(i);
+            lineup.toArray(court.slots);
+            court.lineupChanged();
+        }
+    }
+
+    private void fillPartialSkillCourt(CourtState court) {
+        int vacancies = SLOT_COUNT - (int) court.count();
+        if (state.waiting.size() < vacancies) {
+            return;
+        }
+        UUID[] lineup = court.slots.clone();
+        for (int slot = 0; slot < SLOT_COUNT; slot++) {
+            if (lineup[slot] == null) {
+                lineup[slot] = state.waiting.removeFirst();
+            }
+        }
+        initializeSkill(List.of(lineup));
+        var choices = AdaptiveSkill.partitionsKeepingSlots(lineup, court.slots);
+        var selected = AdaptiveSkill.best(choices, state.skills, state.skillPartners, state.skillOpponents, random);
+        selected.toArray(court.slots);
+        court.lineupChanged();
+    }
+
     private boolean canFill(CourtState court) {
+        if (state.mode == StackingMode.SKILL_BASED) {
+            return !court.autofillPaused && court.activeMatch == null && court.count() < SLOT_COUNT
+                && state.waiting.size() >= SLOT_COUNT - court.count();
+        }
         if (state.mode == StackingMode.WIN_WIN_LOSE_LOSE) {
             return wwllAssignment(court) != null;
         }
@@ -1006,11 +1148,19 @@ public class OpenPlaySession {
             }
         }
         return located.equals(state.roster.keySet()) && validScheduledAssignments()
+            && located.containsAll(state.skills.keySet())
+            && validSkillHistory(state.skillPartners, located)
+            && validSkillHistory(state.skillOpponents, located)
             && state.fixedPartners.entrySet().stream().allMatch(pair -> !pair.getKey().equals(pair.getValue())
                 && located.contains(pair.getKey()) && pair.getKey().equals(state.fixedPartners.get(pair.getValue())))
             && state.gamesPlayed.entrySet().stream().allMatch(game -> located.contains(game.getKey()) && game.getValue() > 0)
             && state.partnerships.entrySet().stream().allMatch(pair -> located.contains(pair.getKey().first())
                 && located.contains(pair.getKey().second()) && pair.getValue() > 0);
+    }
+
+    private static boolean validSkillHistory(Map<DoublesTeam, Integer> history, Set<UUID> roster) {
+        return history.entrySet().stream().allMatch(pair -> roster.contains(pair.getKey().first())
+            && roster.contains(pair.getKey().second()) && pair.getValue() > 0);
     }
 
     private boolean validScheduledAssignments() {
@@ -1053,6 +1203,9 @@ public class OpenPlaySession {
         private final Map<UUID, Integer> gamesPlayed = new LinkedHashMap<>();
         private final Map<Partnership, Integer> partnerships = new LinkedHashMap<>();
         private final Map<UUID, UUID> fixedPartners = new LinkedHashMap<>();
+        private final Map<UUID, Rating> skills = new LinkedHashMap<>();
+        private final Map<DoublesTeam, Integer> skillPartners = new LinkedHashMap<>();
+        private final Map<DoublesTeam, Integer> skillOpponents = new LinkedHashMap<>();
         private Pending pending;
         private ScheduleProgress schedule;
         private TournamentProgress tournament;
@@ -1067,6 +1220,9 @@ public class OpenPlaySession {
             copy.gamesPlayed.putAll(gamesPlayed);
             copy.partnerships.putAll(partnerships);
             copy.fixedPartners.putAll(fixedPartners);
+            copy.skills.putAll(skills);
+            copy.skillPartners.putAll(skillPartners);
+            copy.skillOpponents.putAll(skillOpponents);
             copy.pending = pending;
             copy.schedule = schedule;
             copy.tournament = tournament;
@@ -1082,6 +1238,7 @@ public class OpenPlaySession {
         private final boolean[] manual = new boolean[SLOT_COUNT];
         private boolean autofillPaused;
         private Match activeMatch;
+        private List<Rating> skillAtStart = List.of();
         private UUID readyId;
         private UUID fixture;
         private Match.Team retainedSide;
@@ -1122,6 +1279,7 @@ public class OpenPlaySession {
             System.arraycopy(manual, 0, copy.manual, 0, SLOT_COUNT);
             copy.autofillPaused = autofillPaused;
             copy.activeMatch = activeMatch;
+            copy.skillAtStart = skillAtStart;
             copy.readyId = readyId;
             copy.fixture = fixture;
             copy.retainedSide = retainedSide;

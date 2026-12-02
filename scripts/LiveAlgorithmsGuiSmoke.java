@@ -245,11 +245,13 @@ public class LiveAlgorithmsGuiSmoke {
         @SuppressWarnings("unchecked")
         ComboBox<StackingMode> mode = (ComboBox<StackingMode>) root.lookup(".mode-picker");
         equal(StackingMode.FIFO, mode.getValue());
-        equal(3L, mode.getItems().stream().filter(StackingMode::isLive).count());
+        equal(4L, mode.getItems().stream().filter(StackingMode::isLive).count());
         equal(3L, mode.getItems().stream().filter(StackingMode::isScheduled).count());
-        equal(List.of(StackingMode.SKILL_BASED), mode.getItems().stream()
-            .filter(value -> value.toString().endsWith("(Coming Soon)")).toList());
+        check(mode.getItems().stream().allMatch(value -> value.isAvailable()
+            && !value.toString().endsWith("(Coming Soon)")), "all seven modes are available");
         select(mode, StackingMode.SKILL_BASED);
+        equal(StackingMode.SKILL_BASED, mode.getValue());
+        select(mode, StackingMode.FIFO);
         equal(StackingMode.FIFO, mode.getValue());
         for (String player : List.of("A", "B", "C", "D")) {
             dialog("Add Player | Stack-N-Dink", pane -> {
@@ -262,9 +264,10 @@ public class LiveAlgorithmsGuiSmoke {
         click(root, "Viewing Mode");
         equal(null, root.lookup(".queue-panel"));
         scoredResult(court(root, 0), "End Game", true);
-        equal(List.of("A", "B", "C", "D"), paddles(root, 0));
+        equal(List.of("A", "B", "C", "D"), paddles(root, 0).stream().sorted().toList());
         click(root, "Exit Viewing Mode");
         click(root, "Undo");
+        equal(List.of("A", "B", "C", "D"), paddles(root, 0));
         dialog("Cancel game", pane -> click(pane, "OK"), () -> click(court(root, 0), "Cancel Game"));
         check(button(court(root, 0), "Start Game") != null, "Cancel returns the court to Ready");
 

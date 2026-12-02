@@ -252,6 +252,10 @@ public class StackAndDinkApp extends Application {
     }
 
     private void promptAddPlayer() {
+        if (adaptiveSkill()) {
+            promptPrivateSkill(null);
+            return;
+        }
         if (wwll() || session.snapshot().mode().isScheduled()) {
             Dialog<ButtonType> dialog = new Dialog<>();
             dialog.initOwner(stage);
@@ -274,6 +278,62 @@ public class StackAndDinkApp extends Application {
         dialog.setContentText("Player name:");
         dialog.initOwner(stage);
         dialog.showAndWait().ifPresent(name -> runCommand(() -> session.addPlayer(name)));
+    }
+
+    private boolean adaptiveSkill() {
+        return session.snapshot().mode() == StackingMode.SKILL_BASED;
+    }
+
+    private void promptPrivateSkill(Player player) {
+        if (viewingMode) {
+            return;
+        }
+        boolean adding = player == null;
+        Dialog<ButtonType> dialog = new Dialog<>();
+        dialog.initOwner(stage);
+        dialog.setTitle(adding ? "Add Player" : "Private Skill Estimate");
+        dialog.setHeaderText(adding ? "Register a player" : "Edit " + player.name());
+        TextField name = new TextField();
+        name.setAccessibleText("Player name");
+        TextField estimate = new TextField();
+        estimate.setAccessibleText("Private skill estimate");
+        estimate.setPromptText(adding ? "2.0 to 7.0, blank or NR" : "2.0 to 7.0");
+        if (!adding) {
+            var current = session.skillEstimate(player.id());
+            if (current.isPresent()) {
+                estimate.setText(Double.toString(current.getAsDouble()));
+            }
+        }
+        var content = new VBox(8);
+        if (adding) {
+            content.getChildren().addAll(new Label("Player name"), name);
+        }
+        var error = new Label();
+        error.setWrapText(true);
+        content.getChildren().addAll(new Label("Private skill estimate"), estimate, error);
+        dialog.getDialogPane().setContent(content);
+        dialog.getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
+        dialog.getDialogPane().lookupButton(ButtonType.OK).addEventFilter(ActionEvent.ACTION, event -> {
+            try {
+                String input = estimate.getText().strip();
+                if (adding) {
+                    Double value = input.isEmpty() || input.equalsIgnoreCase("NR") ? null : Double.valueOf(input);
+                    session.addPlayer(name.getText(), value);
+                } else {
+                    session.setSkillEstimate(player.id(), Double.parseDouble(input));
+                }
+                feedback.setText("");
+                refresh();
+            } catch (NumberFormatException invalid) {
+                event.consume();
+                error.setText(adding ? "Enter a number from 2.0 to 7.0, NR, or leave blank."
+                    : "Enter a number from 2.0 to 7.0.");
+            } catch (IllegalArgumentException invalid) {
+                event.consume();
+                error.setText(invalid.getMessage());
+            }
+        });
+        dialog.showAndWait();
     }
 
     private void promptWinLimit() {
@@ -561,7 +621,7 @@ public class StackAndDinkApp extends Application {
                     wireDrag(occupant, player, position, revision);
                 }
             }
-            if (!viewingMode && wwll() && player != null) {
+            if (!viewingMode && (wwll() || adaptiveSkill()) && player != null) {
                 wireOptions(occupant, player, court.status() != Status.PLAYING);
             }
             field.getChildren().add(target);
@@ -717,6 +777,10 @@ public class StackAndDinkApp extends Application {
     }
 
     private void showPlayerOptions(Player player, boolean canRemove) {
+        if (viewingMode) {
+            return;
+        }
+        ButtonType editSkill = new ButtonType("Edit Private Skill");
         ButtonType rename = new ButtonType("Rename Player");
         ButtonType remove = new ButtonType("Remove Player");
         ButtonType fix = new ButtonType("Fix Pair");
@@ -734,6 +798,9 @@ public class StackAndDinkApp extends Application {
                 options.getButtonTypes().add(fix);
             }
         }
+        if (adaptiveSkill()) {
+            options.getButtonTypes().add(editSkill);
+        }
         options.getButtonTypes().add(ButtonType.CANCEL);
         options.initOwner(stage);
         options.setTitle("Player Options");
@@ -746,6 +813,8 @@ public class StackAndDinkApp extends Application {
                 prompt.showAndWait().ifPresent(name -> runCommand(() -> session.renamePlayer(player.id(), name)));
             } else if (choice == remove && confirm("Remove Player", "Remove " + player.name() + " from this session?")) {
                 runCommand(() -> session.removePlayer(player.id()));
+            } else if (choice == editSkill) {
+                promptPrivateSkill(player);
             } else if (choice == fix) {
                 showFixPair(player);
             } else if (choice == manage || choice == unfix) {
