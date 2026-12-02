@@ -23,3 +23,10 @@
 - The source, build, API, and QA details are in [the handoff](MILESTONE_1_HANDOFF.md).
 
 See [development incidents](development/MILESTONE_1_ERROR_LOG.md) for confirmed errors and fixes.
+# Core usability follow-up
+
+On December 2, 2026, development began on `fix/core-system-usability` at `f59cad2`. The branch matched both the local `origin/main` reference and the live GitHub `main` commit returned by the GitHub connector.
+
+The current implementation activates full eligible courts in the originating transaction, reconciles edited lineups, and prevents completion of mismatched planned fixtures. It adds shared multiline registration, court player options, and session reset. A new session uses default FIFO and one empty court. Match records now carry activation time. Existing historical results are preserved during edits and replans.
+
+The targeted developer smoke passed 5,120 seeded live results across four algorithms and eight population sizes. It checked reset in every mode, including a partially completed round and a tournament after advancement. The scheduled regression passed M5 and M7 fairness and progression cases, M8 bracket cases, and edited fixture checks. Synthetic JavaFX checks passed for Finish Game, multiline input, Enter, line validation, court player options, presentation privacy, reset and Undo. The current Maven failures and native input limitation are in the [handoff](MILESTONE_1_HANDOFF.md).

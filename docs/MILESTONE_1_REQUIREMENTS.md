@@ -1,5 +1,16 @@
 # STACK-N-DINK — AUTONOMOUS DEVELOPMENT MILESTONE 1
 
+## Core usability amendment, December 2, 2026
+
+This amendment supersedes the manual start, game cancellation, active-court editing locks, queue-only player options, and single-entry registration requirements in the original milestone below.
+
+- A full eligible court activates automatically in the same session transaction that filled it. Finish Game opens winner and optional score entry. Dismissing that dialog leaves the match and session intact. Only confirmed, valid results update history or invoke an algorithm.
+- Organizers can move and swap paddles in the queue and on courts. A lineup edit invalidates the prior result identity. A full, valid replacement lineup becomes active. Moving a paddle out of a full court preserves the manual hold and disables Finish Game until the lineup is complete again.
+- Scheduled and tournament fixtures retain their official identity independently of the organizer's arrangement. A mismatched court shows a repair instruction and cannot complete the fixture. Restoring the correct teams enables Finish Game. Scheduled play retains replan and round barriers, and tournament progression uses the verified winning team.
+- Double-clicking a paddle in the queue or on a court opens the organizer's player options. Player IDs survive rename and determine removal, history and skill attribution. Viewing Mode keeps its existing presentation access rules and excludes private player options and ratings.
+- Add Players accepts one name per line and submits the batch explicitly. In M6, enter `Name - Rating` or omit a rating for NR. Validate every line before mutating the session. One Undo restores every player and court assignment made by the batch.
+- A confirmed Reset Session creates a new session ID, clears all session data and Undo, and recreates the fresh application state of FIFO and one empty court. Dismissing the confirmation preserves the current session.
+
 ## 1. PRIMARY OBJECTIVE
 
 Extend the existing Stack-N-Dink JavaFX prototype into a functional offline pickleball open-play main system. Milestone 1 focuses on player, court, and match mechanics.

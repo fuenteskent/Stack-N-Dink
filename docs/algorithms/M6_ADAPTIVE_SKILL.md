@@ -4,6 +4,8 @@ M6 is live, offline, and session based. Organizers can enter an initial estimate
 
 ## Admission and pairing
 
+Add Players accepts one line per player. Use `Name - Rating`, omit the rating, or use `NR` for an unknown estimate. Validate the full batch before registration, then add all manual estimates before deriving NR estimates for the admitted pool. A lineup change invalidates the previous match and captures fresh estimates in the updated slot order. The confirmed match alone changes ratings and participation.
+
 FIFO decides admission before skill is consulted. A non-held partial court can take the first waiting players needed to complete its lineup, keeping every seated player in their slot. Other available courts admit the largest immediate multiple of four from the head, up to available capacity. Sort only that admitted pool by effective skill and group contiguous fours. One court optimizes the four admitted players. There is no delay or skip for better skill matches.
 
 Evaluate the three doubles partitions, restricted to those compatible with manually occupied slots. Keep the partitions within 0.100 of the best opposing-average gap. Prefer the lowest total previous M6 partnership count, then the lowest total previous M6 opponent count, then a uniform seeded tie draw. Fixed WWLL pairs have no influence. Manual rearrangement remains possible within the session lifecycle.

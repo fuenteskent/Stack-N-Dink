@@ -106,8 +106,12 @@ public final class TournamentBracket {
                 if (bye) {
                     winner = top == null ? bottom : top;
                 } else if (result != null) {
-                    winner = result.winner() == Match.Team.A ? top : bottom;
-                    loser = result.winner() == Match.Team.A ? bottom : top;
+                    var winningPlayers = result.match().team(result.winner());
+                    winner = new DoublesTeam(winningPlayers.get(0).id(), winningPlayers.get(1).id());
+                    if (!winner.equals(top) && !winner.equals(bottom)) {
+                        throw new IllegalArgumentException("The winning team is not part of this fixture.");
+                    }
+                    loser = winner.equals(top) ? bottom : top;
                 }
                 current.add(new Game(id, round, index + 1, top, bottom, winner, loser, bye));
             }

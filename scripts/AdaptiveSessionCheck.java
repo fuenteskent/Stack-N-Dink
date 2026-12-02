@@ -20,12 +20,15 @@ class AdaptiveSessionCheck {
         require(assigned.courts().get(1).slots().stream().allMatch(p -> rating(session, p.orElseThrow()) == 6.0));
         var active = session.startMatch(1);
         var before = session.snapshot();
+        session.setSkillEstimate(active.players().get(0).id(), 7);
+        close(7.0, rating(session, active.players().get(0)));
         try {
-            session.setSkillEstimate(active.players().get(0).id(), 7);
-            throw new AssertionError("did not reject active rating edit");
+            session.completeMatch(1, active.id(), Match.Team.A, null);
+            throw new AssertionError("accepted result submitted against a superseded rating snapshot");
         } catch (IllegalArgumentException expected) {
-            require(session.snapshot().equals(before));
+            require(session.getMatchHistory().isEmpty());
         }
+        require(session.undo() && session.snapshot().courts().equals(before.courts()));
         session.completeMatch(1, active.id(), Match.Team.A, null);
         require(session.snapshot().waiting().containsAll(active.players()));
         require(session.snapshot().courts().get(1).equals(before.courts().get(1)));

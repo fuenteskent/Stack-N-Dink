@@ -27,7 +27,7 @@ class AdaptiveManualCheck {
         require(s.undo());
         require(s.snapshot().waiting().getLast().equals(late));
         s.resumeAutofill(court.number());
-        require(s.snapshot().courts().getFirst().status() == Status.READY);
+        require(s.snapshot().courts().getFirst().status() == Status.PLAYING);
         var match = s.startMatch(court.number());
         s.completeMatch(court.number(), match.id(), Match.Team.A, null);
         var after = s.snapshot();

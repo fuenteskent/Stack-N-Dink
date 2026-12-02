@@ -99,3 +99,23 @@
 - Suggested regression check — Rerun all three phases on the final source and verify the standalone smoke output.
 - Remaining risk — None observed for the final development build.
 - Status — Fixed by developer.
+# Core usability evidence from December 2, 2026
+
+## Baseline FIFO slot-order failures
+
+- Role 2 ran `mvn clean verify` on clean commit `f59cad2`. Of 28 tests, 26 passed and two failed, with zero errors and zero skipped.
+- Failures occurred at `OpenPlaySessionTest.java:553` and `:715`. Both assertions expect a particular return slot order after FIFO completion. The approved M2 shuffle can produce any permutation of the finishers. The existing [FIFO incident and QA correction](M5_ERROR_LOG.md#baseline-verification-incident--fifo-assertions-2026-12-02) still apply.
+- Role 3 owns formal test changes. Preserve queue priority, returned player membership, scoring, and history assertions. Production FIFO behavior follows the approved shuffle.
+
+## DEV-M1-009 — Full courts require a manual lifecycle transition
+
+- Reproduce on `f59cad2` by adding a court and registering four FIFO players. The court reports `READY`, the organizer must press Start Game, and its paddles become unavailable for editing. WWLL has a separate ready-match shortcut.
+- The session should expose an active match with the current lineup as soon as the court fills. The root cause was that `OpenPlaySession.startMatch` owned match creation, while the desktop drag and status controls relied on the manually started state.
+- Role 2 moved activation into the session transaction and clears the previous match when its lineup changes. `StackAndDinkApp` now renders Finish Game and wires organizer paddle movement regardless of active match status. For planned modes, the core checks that the two displayed teams still match the fixture before creating an official match.
+- Status — Fixed in development. The baseline required Start Game for four FIFO players. `CoreUsabilitySmoke.java` verified immediate activation at four players, stale result rejection after swaps, manual holds, Undo, and an edited scheduled fixture. Synthetic JavaFX verified Finish Game and active-court player options. The physical Windows interactions remain unverified.
+
+## DEV-M1-010 — Older lifecycle expectations in formal verification
+
+- Reproduce with `mvn clean test` or `mvn clean verify` on this refinement. Both ran 28 tests, with 18 passing, ten failing, zero errors and zero skipped. `clean compile` passed. The two original FIFO test methods remain affected, and the lifecycle test now stops earlier at its expected READY state.
+- Root cause — The first failing assertions still require READY on a full court, explicit start before capturing a mode, cancellation returning to READY, a playing-court movement restriction, or fixed FIFO return slots.
+- Role 2 verified current behavior through the core and JavaFX developer checks. Role 3 owns the formal updates. The [handoff](../MILESTONE_1_HANDOFF.md#verification-and-qa-changes) lists the exact assertion locations and replacements. Maven verify remains red.
