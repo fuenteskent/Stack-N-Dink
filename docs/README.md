@@ -7,15 +7,15 @@ This directory contains quality assurance plans, test documentation, bug and fix
 | Path | Purpose |
 | :--- | :--- |
 | `docs/README.md` | Documentation index and QA workflow overview |
-| `docs/TEST_PLAN.md` | Testing scope, environment baseline, test strategy, and JUnit 5 test cases (`TC-001`–`TC-023`) |
-| `docs/BUG_LOG.md` | Active, resolved, Milestone 1 (`DEV-M1-001`–`DEV-M1-008`), and historical (`HIST-001`–`HIST-007`) issue register |
+| `docs/TEST_PLAN.md` | Testing scope, environment baseline, test strategy, and JUnit 5 test cases (`TC-001`–`TC-028`) |
+| `docs/BUG_LOG.md` | Active, resolved, Milestone 1 (`DEV-M1-001`–`DEV-M1-008`, `M2-01`–`M8-01`), and historical (`HIST-001`–`HIST-007`) issue register |
 | `docs/FIX_LOG.md` | Record of verified fixes, Milestone 1 incident verifications, and regression checks |
 | `docs/BUG_REPORT_TEMPLATE.md` | Standardized template for reporting new defects |
 | `docs/MANTISBT_GUIDE.md` | Guide for reporting, triaging, and tracking issues in MantisBT |
 | `docs/MILESTONE_1_REQUIREMENTS.md` | Functional requirements and acceptance criteria for Milestone 1 |
 | `docs/MILESTONE_1_PROGRESS.md` | Milestone 1 implementation progress tracker |
 | `docs/MILESTONE_1_HANDOFF.md` | Milestone 1 developer-to-QA acceptance checklist and operating rules |
-| `docs/development/MILESTONE_1_ERROR_LOG.md` | Detailed Milestone 1 build, environment, and GUI verification incident log (`DEV-M1-001`–`DEV-M1-008`) |
+| `docs/development/MILESTONE_1_ERROR_LOG.md` | Detailed Milestone 1 build, environment, and GUI verification incident log (`DEV-M1-001`–`DEV-M1-008`, `M2-01`–`M8-01`) |
 | `docs/bugs/` | Individual detailed bug report files |
 | `docs/evidence/` | Screenshots, logs, and verification artifacts |
 
