@@ -5,3 +5,7 @@ Role 2 implemented FIFO in `OpenPlaySession`, enabled its display in `StackingMo
 QA should confirm an ABCD match with EFGHIJ waiting always yields EFGH on court and IJABCD waiting, for either winner. Confirm matching behavior in Viewing Mode, use Undo to restore the prior active match, and verify an independently held court does not change. See [progress](M2_PROGRESS.md) and [incidents](M2_ERROR_LOG.md).
 
 Suggested commit message `feat(core): implement FIFO court rotation`.
+
+## Randomized return refinement
+
+The revised QA case still assigns EFGH from the head. The remaining queue begins IJ and ends with one permutation of ABCD. Compare opposite winners using identical scripted shuffle draws. The original order remains a legitimate result. See [the M2 and M6 handoff](M6_HANDOFF.md) for reproduction and remaining QA.

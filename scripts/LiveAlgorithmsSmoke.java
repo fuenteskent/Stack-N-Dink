@@ -637,7 +637,13 @@ public class LiveAlgorithmsSmoke {
     }
 
     private static OpenPlaySession session(int players, int courts) {
-        var session = new OpenPlaySession();
+        // Script the identity permutation for examples with fixed slot expectations.
+        var session = new OpenPlaySession(new Random(0) {
+            @Override
+            public int nextInt(int bound) {
+                return bound - 1;
+            }
+        });
         populate(session, players, courts);
         return session;
     }

@@ -8,7 +8,7 @@ Copy this `docs/algorithms/` folder into the existing repository. It contains im
 | M3 WWLL | M3_WWLL.md + WWLL_ORIGINAL_REFERENCE.md | feature/m3-wwll |
 | M4 Winner Stays | M4_WINNER_STAYS.md | feature/m4-winner-stays |
 | M5 Rotating Partners | M5_ROTATING_PARTNERS.md | feature/m5-rotating-partners |
-| M6 Skill-Based | ON HOLD — no prompt | none |
+| M6 Adaptive Skill-Based | [M6_ADAPTIVE_SKILL.md](M6_ADAPTIVE_SKILL.md) | feature/adaptive-skill-matchmaking |
 | M7 Fixed Partners | M7_FIXED_PARTNERS.md | feature/m7-fixed-partners |
 | M8 Tournament | M8_TOURNAMENT.md | feature/m8-tournament |
 
@@ -21,4 +21,4 @@ Before starting M2, save and review the completed M1 development baseline. If QA
 If Goal mode isn't present, use the same text without `/goal`. Each mode is one goal. Do not start a second goal on the same working tree while the first is modifying files.
 
 ## Decisions to review
-FIFO return slot order and pairing are deterministic defaults. Winner Stays rematches when only the same pair is available and optional cap off by default. Generated scheduling measures streaks in rounds and uses a round barrier; checkpoint numbers derive from actual appearances, strict no-repeat/2-play/2-rest constraints cannot silently be relaxed. Fixed-team cycles allow rematches only after exhausting unique pairings for the roster. Tournament initial format is single elimination with byes. WWLL adapter explicitly identifies source/M1 conflicts, particularly Start Game, active match protection, manual placement, persistence, and formal tests. These are not independently verified implementation facts.
+FIFO admits players in waiting order and shuffles the four returnees. M6 preserves FIFO admission, then groups and pairs eligible players using private estimates. Winner Stays rematches when only the same pair is available, with the optional cap off by default. Generated scheduling measures streaks in rounds and uses a round barrier. Checkpoint numbers derive from actual appearances, and strict no-repeat, two-play, and two-rest constraints remain in force. Fixed-team cycles allow rematches only after exhausting unique pairings for the roster. Tournament initial format is single elimination with byes. The WWLL adapter identifies source and M1 conflicts around Start Game, active match protection, manual placement, persistence, and formal tests.

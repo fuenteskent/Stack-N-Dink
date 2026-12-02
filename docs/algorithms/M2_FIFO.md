@@ -1,15 +1,15 @@
 # M2 — First In, First Out (FIFO)
 
-Read 00_SHARED_RULES.md first. Implement only FIFO. This spec delegates FIFO details to the prompter: deterministic queue and court-slot order are the selected defaults, not inferred rules for other modes.
+Read 00_SHARED_RULES.md first. Implement only FIFO. This spec delegates FIFO details to the prompter: waiting order determines admission, and the four returning players are shuffled.
 
 ## Rules
 - The ordered queue is authoritative for priority. New players join the tail. Leftmost eligible players are first. For a fresh empty court assign the first four eligible players in order, slots 0–3; slots 0/1 are Team A, 2/3 Team B. Retain manual placement and fill eligible partial courts using existing M1 rules, including suppression after a full court is manually emptied. No winner priority, random pairing, balancing or fixed-pair constraint imported from WWLL.
-- A match completion records the actual teams and winner (optional scores), increments existing completed-game counters once if available, clears the completed court, and appends the four participants to queue tail in their actual court-slot order, irrespective of winner. Existing waiting players and their relative order are unchanged. Run eligible autofill for the completed court; normal M1 registration/add-court/fill events may fill other courts. Do not move players on other courts or automatically start a match.
+- A match completion records the actual teams and winner (optional scores), increments existing completed-game counters once if available, clears the completed court, and appends the four participants to queue tail after shuffling them uniformly with the session random source. Either winning side yields the same distribution. The original court-slot order remains possible. Existing waiting players and their relative order are unchanged. Run eligible autofill for the completed court; normal M1 registration/add-court/fill events may fill other courts. Do not move players on other courts or automatically start a match.
 - Multiple courts finish in actual confirmation order. Manual reordering, swapping, late arrivals, renaming, removal and undo must remain compatible. Match history reflects actual participants and selected mode; rejected or duplicate finish changes nothing.
 - Enable FIFO in the mode selector only once functional. Keep the rest as implemented or Coming Soon. Preserve existing Start Game flow and Viewing Mode. No new settings except what is necessary to select this mode.
 
 ## Required examples for developer verification / QA handoff
-1. Court ABCD; queue EFGHIJ; A/B win or lose. Before refill queue EFGHIJABCD. After refill court EFGH, queue IJABCD. Teams EF vs GH. Repeat with opposite winner: same output.
+1. Court ABCD; queue EFGHIJ; A/B win or lose. Before refill, EFGHIJ precede a permutation of ABCD. After refill, court EFGH plays EF vs GH, and queue IJ precedes that same permutation. Repeat with identical scripted draws and the opposite winner to verify winner independence.
 2. Two courts, different finish orders; show queue transitions and prove unaffected courts unchanged.
 3. With four players, finish returns all and fills same court; no deadlock.
 4. With a deliberately held partial court, arrival does not undo manual hold. With a normally eligible partial court, preserve assigned players and fill vacancies in queue order.
