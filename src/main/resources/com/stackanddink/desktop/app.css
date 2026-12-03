@@ -43,10 +43,26 @@
     -fx-padding: 8 13;
     -fx-effect: dropshadow(gaussian, rgba(92,62,45,0.12), 12, 0.12, 0, 4);
 }
+.mode-picker {
+    -fx-font-size: 18px;
+    -fx-font-weight: bold;
+    -fx-background-color: #fffaf3;
+    -fx-background-radius: 22;
+    -fx-border-color: #e0d2c2;
+    -fx-border-radius: 22;
+    -fx-border-width: 1.5;
+    -fx-padding: 7 14;
+    -fx-cursor: hand;
+    -fx-effect: dropshadow(gaussian, rgba(92,62,45,0.12), 12, 0.12, 0, 4);
+}
+.mode-picker:hover {
+    -fx-border-color: #c8b39d;
+    -fx-background-color: #fdf5ea;
+}
 .mode-picker .list-cell {
     -fx-background-color: transparent;
     -fx-text-fill: #554b42;
-    -fx-font-size: 19px;
+    -fx-font-size: 17px;
     -fx-font-weight: bold;
 }
 .mode-picker .arrow-button {
@@ -54,6 +70,28 @@
 }
 .mode-picker .arrow {
     -fx-background-color: #635749;
+}
+.combo-box-popup .list-view {
+    -fx-background-color: #fffaf3;
+    -fx-background-radius: 14;
+    -fx-border-color: #e0d2c2;
+    -fx-border-radius: 14;
+    -fx-border-width: 1.5;
+    -fx-padding: 6;
+    -fx-effect: dropshadow(gaussian, rgba(64,53,63,0.16), 16, 0.1, 0, 6);
+}
+.combo-box-popup .list-cell {
+    -fx-background-color: transparent;
+    -fx-background-radius: 10;
+    -fx-text-fill: #554b42;
+    -fx-font-size: 15px;
+    -fx-font-weight: 700;
+    -fx-padding: 8 12;
+}
+.combo-box-popup .list-cell:filled:hover,
+.combo-box-popup .list-cell:filled:selected {
+    -fx-background-color: #f3e4d5;
+    -fx-text-fill: #40533f;
 }
 .helper-note {
     -fx-font-size: 10px;
@@ -145,6 +183,7 @@
 }
 .add-court-button:hover {
     -fx-background-color: #f2e5d6;
+    -fx-border-color: #9e8d79;
 }
 .queue-panel {
     -fx-background-color: #fff9f1;
@@ -171,6 +210,13 @@
 .outline-button:hover {
     -fx-background-color: #f4e7dc;
 }
+.outline-button:pressed {
+    -fx-background-color: #ead7c8;
+}
+.outline-button:disabled {
+    -fx-opacity: 0.42;
+    -fx-cursor: default;
+}
 .queue-scroll, .queue-scroll > .viewport {
     -fx-background-color: transparent;
     -fx-background: transparent;
@@ -184,6 +230,9 @@
 }
 .draggable-paddle {
     -fx-cursor: open-hand;
+.draggable-paddle:hover {
+    -fx-background-color: #f6ece0;
+}
 }
 .queue-gap, .court-slot, .player-tile {
     -fx-background-radius: 12;
@@ -214,8 +263,9 @@
 }
 .empty-queue-message {
     -fx-font-size: 14px;
-    -fx-text-fill: #978478;
-    -fx-padding: 35 0 0 0;
+    -fx-font-weight: 700;
+    -fx-text-fill: #6e5b4f;
+    -fx-padding: 6 0 0 0;
 }
 .scroll-bar:horizontal, .scroll-bar:vertical {
     -fx-background-color: transparent;
@@ -223,6 +273,9 @@
 .scroll-bar .thumb {
     -fx-background-color: #c8b7a4;
     -fx-background-radius: 8;
+.scroll-bar .thumb:hover {
+    -fx-background-color: #b19d87;
+}
 }
 .scroll-bar .track {
     -fx-background-color: transparent;

@@ -200,8 +200,9 @@ public class StackAndDinkApp extends Application {
         modes.managedProperty().bind(modes.visibleProperty());
         modes.setTooltip(new Tooltip("Choose the stacking mode for upcoming games."));
         modes.getStyleClass().add("mode-picker");
-        modes.setMaxWidth(Double.MAX_VALUE);
-        HBox.setHgrow(modes, Priority.ALWAYS);
+        modes.setPrefWidth(360);
+        modes.setMaxWidth(380);
+        HBox.setHgrow(modes, Priority.NEVER);
         modes.setOnAction(event -> {
             StackingMode selected = modes.getValue();
             if (selected != null && selected != session.snapshot().mode()) {
@@ -258,14 +259,14 @@ public class StackAndDinkApp extends Application {
         queueScroll.setFitToWidth(true);
         queueScroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.AS_NEEDED);
         queueScroll.setVbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
-        queueScroll.setPrefHeight(166);
-        queueScroll.setMinHeight(166);
-        queueScroll.setMaxHeight(166);
+        queueScroll.setPrefHeight(82);
+        queueScroll.setMinHeight(82);
+        queueScroll.setMaxHeight(82);
 
         Label help = new Label("Drop on a paddle to swap, or between paddles to insert. Double-click a waiting paddle for options.");
         help.getStyleClass().add("helper-note");
         VBox queuePanel = new VBox(8, header, queueScroll, help);
-        queuePanel.setPadding(new Insets(18, 26, 10, 26));
+        queuePanel.setPadding(new Insets(16, 26, 14, 26));
         queuePanel.getStyleClass().add("queue-panel");
         return queuePanel;
     }
@@ -443,10 +444,17 @@ public class StackAndDinkApp extends Application {
         StackPane tail = queueGap(players.size());
         HBox.setHgrow(tail, Priority.ALWAYS);
         List<Player> pending = session.getPendingPlayers();
-        if (players.isEmpty() && pending.isEmpty()) {
+        boolean isEmpty = players.isEmpty() && pending.isEmpty();
+        double targetQueueHeight = isEmpty ? 82 : 166;
+        queueScroll.setPrefHeight(targetQueueHeight);
+        queueScroll.setMinHeight(targetQueueHeight);
+        queueScroll.setMaxHeight(targetQueueHeight);
+       if (players.isEmpty() && pending.isEmpty()) {
             Label empty = new Label("No players waiting");
             empty.getStyleClass().add("empty-queue-message");
+            empty.setStyle("-fx-text-fill: #40533f; -fx-font-size: 15px; -fx-font-weight: bold;");
             empty.setMouseTransparent(true);
+            StackPane.setAlignment(empty, Pos.CENTER);
             tail.getChildren().add(empty);
         }
         waitingRow.getChildren().add(tail);
